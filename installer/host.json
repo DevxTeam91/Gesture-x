@@ -1,0 +1,9 @@
+{
+  "name": "com.gesturex.mouse",
+  "description": "GestureX Virtual Mouse Host",
+  "path": "C:\\Users\\Admin\\Desktop\\Gesture-x-main\\installer\\GestureXHost.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://mokcmchabhagnfijefckkanfmhaaoakd/"
+  ]
+}

@@ -64,22 +64,37 @@ Voice control is highly forgiving and accurate. Just say the word!
 
 ## 🚀 Installation & Setup
 
-### 1. Install the Extension
+### For End Users (One-Click Installer for Windows)
+
+**Step 1: Download & Install**
+1. Go to the [Gesture X Releases page](https://github.com/DevxTeam91/Gesture-x/releases).
+2. Download the latest **`GestureX_Setup.exe`** file under the "Assets" section.
+3. Double-click the downloaded file to run the installer.
+4. Follow the setup wizard. (This automatically installs the Virtual Mouse backend and links it to Chrome).
+
+**Step 2: Add the Extension to Chrome**
+Since Gesture X is not yet on the Chrome Web Store, you need to load it locally:
+1. Open Google Chrome.
+2. Type `chrome://extensions/` into your address bar and press **Enter**.
+3. In the top right corner of the page, turn on the switch for **Developer mode**.
+4. In the top left corner, click the **Load unpacked** button.
+5. A file browser will open. Navigate to `C:\Program Files (x86)\GestureX` (or wherever you installed the app).
+6. Select the **`extension`** folder inside that directory and click **Select Folder**.
+
+**Step 3: Pin & Activate**
+1. Click the puzzle piece icon (🧩) in the top right of your Chrome browser.
+2. Find **Gesture X** and click the pin icon (📌) next to it.
+3. Click the new Gesture X icon in your toolbar to open the settings menu.
+4. Turn it on, enable your camera, and enjoy hands-free browsing!
+
+### For Developers (Manual Setup)
 1. Clone this repository.
 2. Run `npm install` and then `npm run setup` to download the required ML models.
-3. Open Chrome and go to `chrome://extensions/`.
-4. Enable **Developer mode** in the top right.
-5. Click **Load unpacked** and select the folder containing this repository (the folder with the `manifest.json` file).
-
-### 2. Install the Native Messaging Host (Virtual Mouse)
-Because browser extensions cannot control the OS mouse directly, you must install the Python host:
-1. Ensure Python 3.10+ is installed on your Windows PC.
-2. Open a terminal in `src/python_backend/`.
-3. Run `pip install -r requirements.txt`.
-4. Run `python install_host.py` (This registers the script with Chrome).
-
-### 3. Start Browsing!
-Click the Gesture X icon in your Chrome toolbar to turn it on, tweak your settings, and go hands-free!
+3. Load the unpacked extension in Chrome via `chrome://extensions/`.
+4. To enable the Virtual Mouse, you must register the local Python host manually:
+   - Ensure Python 3.10+ is installed on your Windows PC.
+   - Open a terminal and run `python src/python_backend/install_host.py`.
+   - Provide your Chrome Extension ID when prompted to link them together.
 
 ---
 
