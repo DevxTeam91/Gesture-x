@@ -1,0 +1,9 @@
+{
+  "name": "com.gesturex.mouse",
+  "description": "GestureX Virtual Mouse Host",
+  "path": "C:\\Users\\Admin\\Desktop\\Gesture-x-main\\src\\python_backend\\run_host.bat",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://mokcmchabhagnfijefckkanfmhaaoakd/"
+  ]
+}
