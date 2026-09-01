@@ -31,11 +31,10 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["src/content/content.js"],
+      "js": ["src/content/content_loader.js"],
       "css": ["src/content/content.css"],
       "run_at": "document_idle",
-      "all_frames": false,
-      "type": "module"
+      "all_frames": false
     }
   ],
 
@@ -65,7 +64,9 @@
     {
       "resources": [
         "src/assets/icons/*",
-        "src/assets/sounds/*"
+        "src/assets/sounds/*",
+        "src/content/*",
+        "src/shared/*"
       ],
       "matches": ["<all_urls>"]
     },
