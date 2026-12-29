@@ -1,6 +1,7 @@
 """Register only the local unpacked extension, without changing older installations."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -16,6 +17,26 @@ def unpacked_ids(root):
         yield ''.join(chr(97 + int(c, 16)) for c in digest)
 
 
+def developer_ids(root, user_data):
+    """Resolve IDs only for this exact unpacked checkout, never by display name."""
+    target = os.path.normcase(os.path.realpath(root))
+    ids = set(unpacked_ids(root))
+    for filename in ('Secure Preferences', 'Preferences'):
+        for file in user_data.glob('*/' + filename):
+            try:
+                data = json.loads(file.read_bytes())
+                entries = data.get('extensions', {}).get('settings', {})
+                for identifier, entry in entries.items():
+                    path = entry.get('path')
+                    if (isinstance(path, str) and os.path.isabs(path)
+                            and re.fullmatch('[a-p]{32}', identifier)
+                            and os.path.normcase(os.path.realpath(path)) == target):
+                        ids.add(identifier)
+            except (ValueError, OSError, AttributeError):
+                continue
+    return sorted(ids)
+
+
 def install(extension_id=None):
     frozen = getattr(sys, 'frozen', False)
     folder = Path(sys.executable if frozen else __file__).resolve().parent
@@ -24,7 +45,12 @@ def install(extension_id=None):
         raise ValueError('Missing Gesture X extension folder')
     if extension_id and not re.fullmatch('[a-p]{32}', extension_id):
         raise ValueError('Invalid Chrome extension ID')
-    ids = [extension_id] if extension_id else list(unpacked_ids(root))
+    if extension_id:
+        ids = [extension_id]
+    elif frozen:
+        ids = list(unpacked_ids(root))
+    else:
+        ids = developer_ids(root, Path(os.environ['LOCALAPPDATA'])/'Google'/'Chrome'/'User Data')
     # Local development builds and packaged installations both use the EXE.
     executable = folder / 'GestureXHost.exe' if frozen else root / 'dist' / 'GestureXHost.exe'
     if not executable.is_file():

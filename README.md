@@ -93,7 +93,16 @@ Since Gesture X is not yet on the Chrome Web Store, you need to load it locally:
 3. Load the unpacked extension in Chrome via `chrome://extensions/`.
 4. To enable the Virtual Mouse, you must register the local Python host manually:
    - Ensure Python 3.10+ is installed on your Windows PC.
-   - Build and register the helper using the [Windows setup steps](installer/README.md).
+   - In the checkout you loaded with Developer Mode, run these commands once from PowerShell.
+
+     ```powershell
+     python -m pip install pyinstaller -r src/python_backend/requirements.txt
+     python -m PyInstaller --noconfirm --onefile --name GestureXHost src/python_backend/main.py
+     python src/python_backend/install_host.py
+     ```
+
+   - Registration reads local Chrome extension entries matching this folder and includes the Windows path-based IDs. No ID entry is required. Repeat the last command if you move the checkout. Chrome must still load the unpacked folder.
+   - Air Mouse temporarily replaces the standard Windows arrow and draws fading trails. Text and resize cursors remain available. Disconnecting restores the saved arrow.
    - Air Mouse pauses browser gesture shortcuts until you turn it off. Voice commands remain available.
 
 ---

@@ -4,7 +4,7 @@ This folder contains the scripts needed to build a single-click installer for Ge
 
 ## Prerequisites
 1. **Python 3.x** installed on your system.
-2. **PyInstaller** installed (`pip install pyinstaller`).
+2. **PyInstaller and Pillow** installed (`pip install pyinstaller -r src/python_backend/requirements.txt` from the project root).
 3. **Inno Setup** installed (Download from [jrsoftware.org](https://jrsoftware.org/isdl.php)).
 
 ## Step 1: Build the Python Executable

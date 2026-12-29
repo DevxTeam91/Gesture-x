@@ -98,5 +98,27 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--register']:
         from install_host import install
         install()
+    elif sys.argv[1:] == ['--cursor-session']:
+        from cursor_session import serve
+        serve()
+    elif len(sys.argv)>1 and sys.argv[1].startswith('chrome-extension://'):
+        # The visual layer must never block the native message loop.
+        def overlay():
+            from trail import follow
+            follow(done)
+
+        from cursor_session import start_session
+        session = start_session()
+        done = threading.Event()
+        thread = threading.Thread(target=overlay, daemon=True)
+        thread.start()
+        try:
+            main()
+        finally:
+            done.set()
+            if session:
+                session.stdin.close()
+                session.wait(timeout=3)
+            thread.join(timeout=1)
     else:
         main()
