@@ -183,15 +183,17 @@ function mountHand(image) {
     if (!visible || !e.isPrimary) return;
     if (drag) {
       if (drag.id===e.pointerId) update(drag.a-(e.clientX-drag.x)*.014,drag.b+(e.clientY-drag.y)*.012);
-    } else if (!reduced.matches && e.pointerType==='mouse') {
+    } else if (e.pointerType==='mouse') {
       const u=2*e.clientX/innerWidth-1, v=2*e.clientY/innerHeight-1;
+      // Direct input stays available without floating, easing or continuous redraw.
+      if (reduced.matches) return update(.26-.42*u,-.28+.22*v,.04*u,-.025*v);
       // Follow the cursor without jumping a full turn after a long drag.
       const a=.26-.72*u;
       update(a+tau*Math.round((yaw-a)/tau),-.28+.4*v,.085*u,-.055*v);
     }
   },options);
   document.documentElement.addEventListener('pointerleave',()=>{
-    if (!drag && !reduced.matches) reset();
+    if (!drag) reset();
   },options);
   canvas.ondblclick=reset;
   canvas.onkeydown=e=>{

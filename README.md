@@ -132,7 +132,7 @@ npm run package
 ### Interactive WebGL preview
 
 The 3D hand follows the pointer across the popup, settings and live dashboard.
-Drag to rotate it manually. Reduced motion disables idle animation and tracking. Use the
+Drag to rotate it manually. Reduced motion keeps direct pointer tracking with a smaller tilt and disables idle animation. Use the
 arrow keys for fine adjustments and Home or double-click to reset. The hand
 renders locally and pauses when out of view. Static artwork appears when WebGL is unavailable.
 

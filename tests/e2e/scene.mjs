@@ -40,6 +40,17 @@ try {
     await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
     await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
     await waitAngle(a=>Math.abs(a-.26)<.0001);
+    await page.mouse.move(10,30);
+    await waitAngle(a=>a>.60);
+    await page.mouse.move(page.viewport().width-10,30);
+    await waitAngle(a=>a<0);
+    const still=await readAngle();
+    await new Promise(resolve=>setTimeout(resolve,200));
+    assert.equal(await readAngle(),still);
+    await hand.focus();
+    await page.keyboard.press('Home');
+    await waitAngle(a=>Math.abs(a-.26)<.0001);
+    await hand.evaluate(el=>el.blur());
     const before=await hand.screenshot();
     const {x,y,width,height}=await hand.boundingBox();
     await page.mouse.move(x+width*.5,y+height*.5);
