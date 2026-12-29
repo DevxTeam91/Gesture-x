@@ -1,9 +1,6 @@
 /** Match exact commands, polite requests and dictation. Only long scroll
  * requests allow word reordering, with no extra or missing words. */
 import { CommandId } from '../../shared/constants.js';
-import { createLogger } from '../../shared/Logger.js';
-
-const log = createLogger('VoiceCommandMatcher');
 
 // ---------------------------------------------------------------------------
 // Command vocabulary
@@ -103,11 +100,17 @@ const VOICE_COMMANDS = [
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Minimum confidence to return a match. Below this → no match. */
-const MIN_CONFIDENCE = 0.45;
-
-/** Short phrases (≤ 2 words) need a higher overlap score to reduce false positives. */
-const SHORT_PHRASE_CONFIDENCE_BOOST = 0.15;
+// Preserve vocabulary order for aliases sharing a normalized phrase.
+const exactCommands = new Map();
+const scrollCommands = new Map();
+const orderedWords = phrase => phrase.split(' ').sort().join(' ');
+for (const entry of VOICE_COMMANDS) {
+  const key = normalize(entry.phrase);
+  if (!exactCommands.has(key)) exactCommands.set(key, entry);
+  if (key.startsWith('scroll to ') && !scrollCommands.has(orderedWords(key))) {
+    scrollCommands.set(orderedWords(key), entry);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -153,33 +156,17 @@ export class VoiceCommandMatcher {
     }
 
 
-    let bestMatch = null;
+    const exact = exactCommands.get(normalized);
+    if (exact) return { ...exact, transcript: rawTranscript, confidence: 1, matchType: 'exact' };
 
-    for (const entry of VOICE_COMMANDS) {
-      const phraseNorm = normalize(entry.phrase);
-      const result     = score(normalized, phraseNorm, entry.commandId);
+    const request = normalized
+      .replace(/^(?:(?:can|could|would) you |please )+/, '')
+      .replace(/(?: for me| please| and thank you| thank you)+$/, '');
+    const polite = exactCommands.get(request);
+    if (polite) return { ...polite, transcript: rawTranscript, confidence: .95, matchType: 'contains' };
 
-      if (!result) continue;
-
-      // Keep the highest-confidence match
-      if (!bestMatch || result.confidence > bestMatch.confidence) {
-        bestMatch = { ...result, transcript: rawTranscript, phrase: entry.phrase };
-      }
-
-      // Early exit: exact match can't be beaten
-      if (bestMatch.matchType === 'exact') break;
-    }
-
-    if (!bestMatch || bestMatch.confidence < MIN_CONFIDENCE) {
-
-      return null;
-    }
-
-    log.info(
-      `Matched: "${bestMatch.phrase}" → ${bestMatch.commandId} ` +
-      `(${bestMatch.matchType}, ${(bestMatch.confidence * 100).toFixed(0)}%)`
-    );
-    return bestMatch;
+    const scroll = request.includes('scroll') && scrollCommands.get(orderedWords(request));
+    return scroll ? { ...scroll, transcript: rawTranscript, confidence: .8, matchType: 'fuzzy' } : null;
   }
 
   /**
@@ -211,32 +198,4 @@ function normalize(str) {
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')   // remove punctuation
     .replace(/\s+/g, ' ')           // collapse whitespace
     .trim();
-}
-
-/**
- * Scores a transcript against a single command phrase.
- *
- * @param {string} transcript - Normalized transcript.
- * @param {string} phrase     - Normalized command phrase.
- * @param {string} commandId
- * @returns {{ commandId: string, confidence: number, matchType: string } | null}
- */
-function score(transcript, phrase, commandId) {
-  // 1. Exact match
-  if (transcript === phrase) {
-    return { commandId, confidence: 1.0, matchType: 'exact' };
-  }
-
-  // Accept polite requests without matching unrelated speech or negations.
-  const request = transcript
-    .replace(/^(?:(?:can|could|would) you |please )+/, '')
-    .replace(/(?: for me| please| and thank you| thank you)+$/, '');
-  if (request === phrase) return { commandId, confidence: 0.95, matchType: 'contains' };
-
-  // Only tolerate reordered words for long scroll requests with all words present.
-  if (phrase.startsWith('scroll to ') &&
-      request.split(' ').sort().join(' ') === phrase.split(' ').sort().join(' ')) {
-    return { commandId, confidence: 0.8, matchType: 'fuzzy' };
-  }
-  return null;
 }

@@ -706,11 +706,31 @@ let lastTelemetryTime = Date.now();
 const TELEMETRY_FPS_INTERVAL = 1000;
 
 function setupTelemetryListener() {
-  onMessage((message) => {
-    if (message.type === MessageType.TELEMETRY_DATA) {
-      handleTelemetryUpdate(message.payload);
+  const general = document.getElementById('section-general');
+  let port;
+  function subscribe() {
+    if (document.hidden || general.hidden) {
+      port?.disconnect();
+      port = null;
+      return;
     }
+    if (port) return;
+    const stream = chrome.runtime.connect({name: MessageType.TELEMETRY_DATA});
+    port = stream;
+    stream.onMessage.addListener(handleTelemetryUpdate);
+    stream.onDisconnect.addListener(() => {
+      // The camera document might not exist until the user activates controls.
+      void chrome.runtime.lastError;
+      if (port === stream) port = null;
+    });
+  }
+  onMessage(message => {
+    if (message.type === MessageType.OFFSCREEN_READY || message.type === MessageType.START_CAMERA) subscribe();
+    return false;
   });
+  new MutationObserver(subscribe).observe(general, {attributes:true, attributeFilter:['hidden']});
+  document.addEventListener('visibilitychange', subscribe);
+  subscribe();
 }
 
 function handleTelemetryUpdate(payload) {

@@ -26,7 +26,7 @@ import { GestureDebouncer }             from './GestureDebouncer.js';
 import { getPalmCenter }                from './GestureUtils.js';
 import { sendToRuntime, sendToRuntimeWithResponse } from '../../shared/MessageBus.js';
 import { GestureXError, ErrorType, reportError } from '../../shared/ErrorHandler.js';
-import { MessageType, ComponentId }     from '../../shared/constants.js';
+import { MessageType, ComponentId, CommandId, DEFAULT_GESTURE_BINDINGS }     from '../../shared/constants.js';
 import { createLogger }                 from '../../shared/Logger.js';
 
 const log = createLogger('GestureEngine');
@@ -68,6 +68,8 @@ export class GestureEngine {
 
   /** @type {boolean} */
   #isVirtualMouseMode = false;
+  #bindings = DEFAULT_GESTURE_BINDINGS;
+  telemetry = null;
   #tracking = false;
 
   /** @type {number} Total frames processed. */
@@ -130,6 +132,7 @@ export class GestureEngine {
     );
     const settings = response?.settings || {};
     this.#isVirtualMouseMode = !this.#preview && settings.enableVirtualMouse === true;
+    this.#bindings = settings.gestureBindings ?? DEFAULT_GESTURE_BINDINGS;
     this.#sensitivity = settings.sensitivity ?? 0.7;
 
     // Create debouncer with current settings
@@ -212,9 +215,10 @@ export class GestureEngine {
    * Updates debouncer configuration from new settings.
    * Safe to call while the engine is running.
    *
-   * @param {{ holdDuration?: number, gestureCooldown?: number, sensitivity?: number, enableVirtualMouse?: boolean }} settings
+   * @param {{ holdDuration?: number, gestureCooldown?: number, sensitivity?: number, enableVirtualMouse?: boolean, gestureBindings?: object }} settings
    */
-  updateSettings({ holdDuration, gestureCooldown, sensitivity, enableVirtualMouse }) {
+  updateSettings({ holdDuration, gestureCooldown, sensitivity, enableVirtualMouse, gestureBindings }) {
+    if (gestureBindings) this.#bindings = gestureBindings;
     if (enableVirtualMouse !== undefined) {
       this.#isVirtualMouseMode = enableVirtualMouse === true;
     }
@@ -263,14 +267,7 @@ export class GestureEngine {
   #onResults(results, timestamp) {
     const hasHand  = results.landmarks?.length > 0;
 
-    if (!this.#preview) sendToRuntime(
-      MessageType.TELEMETRY_DATA,
-      {
-        hasHand,
-        landmarks: hasHand ? results.landmarks[0] : null,
-      },
-      ComponentId.OFFSCREEN
-    ).catch(() => {});
+    this.telemetry?.(hasHand ? results.landmarks[0] : null);
 
     if (!hasHand) {
       this.#preview?.frame(null, null);
@@ -309,20 +306,13 @@ export class GestureEngine {
 
     if (this.#preview) return;
 
-    // Stream raw hand tracking data for continuous drag features (1-to-1 tracking)
-    // and Virtual Mouse Mode Native Messaging.
-    sendToRuntime(
-      MessageType.HAND_TRACKING,
-      { 
-        label: classResult.label,
-        x: palm.x, 
-        y: palm.y,
-        landmarks: landmarks, // Sent for virtual mouse
-        mlCategory: mlCategory,
-        mlScore: mlScore
-      },
-      ComponentId.OFFSCREEN
-    ).catch(() => {});
+    // Discrete actions were already handled by the debouncer. Only Air Mouse
+    // needs the full landmark array, and only a drag needs continuous palm Y.
+    if (!this.#isVirtualMouseMode && this.#bindings[classResult.label] !== CommandId.DRAG_SCROLL) return;
+    const payload = this.#isVirtualMouseMode
+      ? { landmarks, mlCategory, mlScore }
+      : { label: classResult.label, y: palm.y };
+    sendToRuntime(MessageType.HAND_TRACKING, payload, ComponentId.OFFSCREEN).catch(() => {});
   }
 
   // -------------------------------------------------------------------------

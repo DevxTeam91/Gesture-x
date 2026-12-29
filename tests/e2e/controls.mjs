@@ -73,6 +73,8 @@ try {
   const settings = await target.page();
   await settings.bringToFront();
   await settings.waitForSelector('#binding-PINCH', {timeout: 5000});
+  await settings.waitForFunction(() => /FPS/.test(document.querySelector('.telemetry-status').textContent), {timeout:12000});
+  console.log('PASS live preview subscription');
   await settings.click('#nav-gestures');
   await settings.select('#binding-PINCH', 'TAB_NEW');
   await wait(600);

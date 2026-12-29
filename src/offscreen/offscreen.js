@@ -81,6 +81,12 @@ async function init() {
 
   // Wire up the message listener before announcing readiness
   onMessage(handleMessage);
+  chrome.runtime.onConnect.addListener(port => {
+    if (port.name !== MessageType.TELEMETRY_DATA ||
+        port.sender?.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('src/settings/settings.html')) return;
+    viewers.add(port);
+    port.onDisconnect.addListener(() => viewers.delete(port));
+  });
 
   // Announce to SW that offscreen is ready to receive commands
   await safeAsync(
@@ -94,6 +100,14 @@ async function init() {
 // ---------------------------------------------------------------------------
 // Message handler
 // ---------------------------------------------------------------------------
+
+const viewers = new Set();
+function streamPreview(landmarks) {
+  for (const port of viewers) {
+    try { port.postMessage({hasHand: !!landmarks, landmarks}); }
+    catch { viewers.delete(port); }
+  }
+}
 
 /**
  * Handles messages from the service worker.
@@ -132,8 +146,8 @@ function handleMessage(message, sender, sendResponse) {
 
     case MessageType.STATUS_UPDATE:
       if (gestureEngine && message.payload.settings) {
-        const { holdDuration, gestureCooldown, sensitivity, enableVirtualMouse } = message.payload.settings;
-        const config = { holdDuration, gestureCooldown, sensitivity, enableVirtualMouse };
+        const { holdDuration, gestureCooldown, sensitivity, enableVirtualMouse, gestureBindings } = message.payload.settings;
+        const config = { holdDuration, gestureCooldown, sensitivity, enableVirtualMouse, gestureBindings };
         const signature = JSON.stringify(config);
         if (signature !== lastSettings) gestureEngine.updateSettings(config);
         lastSettings = signature;
@@ -185,6 +199,7 @@ async function startCameraPipeline() {
   // 2. Initialize GestureEngine (loads MediaPipe Hands WASM)
   if (!gestureEngine) {
     gestureEngine = new GestureEngine(canvasEl);
+    gestureEngine.telemetry = streamPreview;
   }
   try {
     await gestureEngine.initialize();

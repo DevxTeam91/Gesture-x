@@ -131,9 +131,15 @@ function mountHand(image) {
   const options={signal:events.signal};
   let yaw=.26, pitch=-.28, x=0, y=0;
   let targetYaw=yaw, targetPitch=pitch, dx=0, dy=0;
+  // Only scale decorative rendering. Keep camera inference independent of UI load.
+  const modest = navigator.hardwareConcurrency <= 4 || navigator.deviceMemory <= 4;
+  const idleInterval = modest ? 96 : 48;
+  const oversample = modest ? 1 : 2;
   let frame=0, last=0, visible=false, drag=null, wasReduced=reduced.matches;
+  let idleTimer, following=false;
 
   function wake(){
+    clearTimeout(idleTimer);
     if (!frame && visible && !document.hidden) frame=requestAnimationFrame(draw);
   }
   function draw(now){
@@ -146,7 +152,10 @@ function mountHand(image) {
     const moving=Math.abs(yaw-targetYaw)+Math.abs(pitch-targetPitch)+
       Math.abs(dx-x)+Math.abs(dy-y)>.001;
     // Render idle scanner motion at a lower rate than pointer interaction.
-    if (!reduced.matches && !moving && now-last<48) return wake();
+    if (!reduced.matches && !moving && now-last<idleInterval) {
+      idleTimer=setTimeout(wake,idleInterval-(now-last));
+      return;
+    }
     const blend=reduced.matches ? 1 : 1-Math.exp(-Math.min(70,now-last)/85);
     last=now;
     yaw+=(targetYaw-yaw)*blend;
@@ -154,7 +163,7 @@ function mountHand(image) {
     x+=(dx-x)*blend;
     y+=(dy-y)*blend;
     const t=reduced.matches ? 0 : now*.001;
-    const size=Math.min(1024, Math.round(canvas.clientWidth*Math.min(2.5,devicePixelRatio*2)));
+    const size=Math.min(1024, Math.round(canvas.clientWidth*Math.min(2.5,devicePixelRatio*oversample)));
     if (!size) return;
     if (size!==canvas.width) canvas.width=canvas.height=size;
     gl.viewport(0,0,size,size);
@@ -171,9 +180,10 @@ function mountHand(image) {
     dx=offsetX; dy=offsetY;
     wake();
   }
-  function reset(){update(.26,-.28);}
+  function reset(){following=false;update(.26,-.28);}
   canvas.onpointerdown=e=>{
     if (!e.isPrimary || e.button!==0) return;
+    following=false;
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,a:yaw,b:pitch};
     canvas.setPointerCapture(e.pointerId);
     canvas.focus({preventScroll:true});
@@ -184,6 +194,7 @@ function mountHand(image) {
     if (drag) {
       if (drag.id===e.pointerId) update(drag.a-(e.clientX-drag.x)*.014,drag.b+(e.clientY-drag.y)*.012);
     } else if (e.pointerType==='mouse') {
+      following=true;
       const u=2*e.clientX/innerWidth-1, v=2*e.clientY/innerHeight-1;
       // Direct input stays available without floating, easing or continuous redraw.
       if (reduced.matches) return update(.26-.42*u,-.28+.22*v,.04*u,-.025*v);
@@ -193,13 +204,13 @@ function mountHand(image) {
     }
   },options);
   document.documentElement.addEventListener('pointerleave',()=>{
-    if (!drag) reset();
+    if (following && !drag) reset();
   },options);
   canvas.ondblclick=reset;
   canvas.onkeydown=e=>{
     const delta={ArrowLeft:[.18,0],ArrowRight:[-.18,0],ArrowUp:[0,-.12],ArrowDown:[0,.12]}[e.key];
     if (e.key==='Home') reset();
-    else if (delta) update(targetYaw+delta[0],targetPitch+delta[1]);
+    else if (delta) { following=false; update(targetYaw+delta[0],targetPitch+delta[1]); }
     else return;
     e.preventDefault();
   };
@@ -212,6 +223,7 @@ function mountHand(image) {
   const resize=new ResizeObserver(wake);
   canvas.onwebglcontextlost=()=>{
     events.abort();
+    clearTimeout(idleTimer);
     cancelAnimationFrame(frame);
     observer.disconnect();
     resize.disconnect();

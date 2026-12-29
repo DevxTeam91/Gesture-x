@@ -10,6 +10,11 @@ try {
   const worker=await browser.waitForTarget(t=>t.type()==='service_worker',{timeout:10000});
   const root=worker.url().split('/src/')[0];
   const page=await browser.newPage();
+  if (process.argv.includes('--low-end')) {
+    const cdp=await page.createCDPSession();
+    await cdp.send('Emulation.setHardwareConcurrencyOverride',{hardwareConcurrency:2});
+    await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+  }
   page.on('pageerror',console.error);
   page.on('console',m=>{if(m.text().includes('static hand')) console.log(m.text());});
   for(const view of ['popup','settings','lab']){
@@ -19,7 +24,13 @@ try {
     const hand=await page.waitForSelector('.hand-scene',{visible:true,timeout:6000});
     await page.evaluate(()=>document.fonts.ready);
     await page.waitForFunction(()=>document.getAnimations().every(a=>a.effect.getTiming().iterations===Infinity || a.playState==='finished'));
-    const capture=async()=>{await hand.evaluate(el=>el.blur());return hand.screenshot();};
+    const capture=async()=>{
+      await hand.evaluate(el=>{
+        el.blur();
+        return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      });
+      return page.screenshot({clip:await hand.boundingBox()});
+    };
     await page.screenshot({path:'dist/'+view+'.png',fullPage:true});
     const readAngle=()=>hand.evaluate(el=>{
       const gl=el.getContext('webgl'), p=gl.getParameter(gl.CURRENT_PROGRAM);
@@ -51,16 +62,27 @@ try {
     await page.keyboard.press('Home');
     await waitAngle(a=>Math.abs(a-.26)<.0001);
     await hand.evaluate(el=>el.blur());
-    const before=await hand.screenshot();
+    const before=await capture();
     const {x,y,width,height}=await hand.boundingBox();
     await page.mouse.move(x+width*.5,y+height*.5);
     await page.mouse.down();
     await page.mouse.move(x+width*.85,y+height*.55,{steps:4});
     await page.mouse.up();
-    assert(!before.equals(await capture()));
+    await waitAngle(a=>a<-.35);
+    let after=await capture();
+    for(let i=0; i<4 && before.equals(after);i++) after=await capture();
+    if (before.equals(after)) {
+      const {writeFile}=await import('node:fs/promises');
+      await writeFile('dist/'+view+'-before.png',before);
+      await writeFile('dist/'+view+'-after.png',after);
+      await page.screenshot({path:'dist/debug.png'});
+      console.log(await hand.evaluate(el=>[el.width,el.height,el.getContext('webgl').getError()]));
+    }
+    assert(!before.equals(after));
     await hand.focus();
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowRight');
+    await waitAngle(a=>Math.abs(a-.08)<.0001);
     assert(!before.equals(await capture()));
     await hand.focus();
     await page.keyboard.press('Home');

@@ -224,11 +224,14 @@ export class FrameCapture {
       const targetWidth = 640;
       const targetHeight = Math.round(targetWidth * aspectRatio);
       
-      bitmap = await createImageBitmap(this.#videoEl, {
-        resizeWidth: targetWidth,
-        resizeHeight: targetHeight,
-        resizeQuality: 'low'
-      });
+      // Most webcams already deliver the exact model input size.
+      bitmap = this.#videoEl.videoWidth === targetWidth
+        ? await createImageBitmap(this.#videoEl)
+        : await createImageBitmap(this.#videoEl, {
+          resizeWidth: targetWidth,
+          resizeHeight: targetHeight,
+          resizeQuality: 'low'
+        });
     } catch (err) {
       // Video may have ended or been replaced; not fatal
       log.warn('createImageBitmap failed', err.message);
