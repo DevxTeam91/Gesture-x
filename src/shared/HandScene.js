@@ -23,7 +23,9 @@ function mountHand(image) {
     attribute vec3 position, normal;
     attribute vec2 grid;
     attribute float gold;
-    uniform vec2 angle;
+    uniform vec2 angle, drift;
+    uniform float clock;
+    varying float glow;
     varying vec3 n;
     varying vec2 uv;
     varying float accent;
@@ -36,10 +38,15 @@ function mountHand(image) {
     void main(){
       vec3 p=turn(position);
       gl_Position=vec4(p.xy,-p.z,1.12-p.z*.21);
+      gl_Position.xy+=drift*gl_Position.w;
+      float scan=position.y-.93*sin(clock*1.25);
+      glow=position.y<-.82 ? pow(max(0.,cos(grid.x*.06545-clock*2.)),10.)
+                           : .36*exp(-scan*scan*165.);
       n=turn(normal); uv=grid; accent=gold;
     }`);
   shader(gl.FRAGMENT_SHADER, `
     precision mediump float;
+    varying float glow;
     varying vec3 n;
     varying vec2 uv;
     varying float accent;
@@ -52,7 +59,7 @@ function mountHand(image) {
       vec3 tint=mix(vec3(.12,.87,1.),vec3(1.,.53,.13),accent);
       vec3 color=vec3(.012,.07,.12)+tint*(.10+.31*lit+.32*wire+rim+.58*accent);
       color+=vec3(.66,.95,1.)*pow(lit,24.)*.65;
-      gl_FragColor=vec4(color,1.);
+      gl_FragColor=vec4(color+glow*tint,1.);
     }`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
@@ -117,43 +124,100 @@ function mountHand(image) {
   canvas.tabIndex=0;
   canvas.setAttribute('aria-label',title);
   canvas.setAttribute('role','img');
-  let yaw=.26, pitch=-.28, frame=0, manual=false;
-  function draw(){
+  const drift=gl.getUniformLocation(program,'drift');
+  const clock=gl.getUniformLocation(program,'clock');
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const events=new AbortController();
+  const options={signal:events.signal};
+  let yaw=.26, pitch=-.28, x=0, y=0;
+  let targetYaw=yaw, targetPitch=pitch, dx=0, dy=0;
+  let frame=0, last=0, visible=false, drag=null, wasReduced=reduced.matches;
+
+  function wake(){
+    if (!frame && visible && !document.hidden) frame=requestAnimationFrame(draw);
+  }
+  function draw(now){
     frame=0;
+    if (!visible || document.hidden || gl.isContextLost()) return;
+    if (wasReduced!==reduced.matches) {
+      wasReduced=reduced.matches;
+      reset();
+    }
+    const moving=Math.abs(yaw-targetYaw)+Math.abs(pitch-targetPitch)+
+      Math.abs(dx-x)+Math.abs(dy-y)>.001;
+    // Render idle scanner motion at a lower rate than pointer interaction.
+    if (!reduced.matches && !moving && now-last<48) return wake();
+    const blend=reduced.matches ? 1 : 1-Math.exp(-Math.min(70,now-last)/85);
+    last=now;
+    yaw+=(targetYaw-yaw)*blend;
+    pitch+=(targetPitch-pitch)*blend;
+    x+=(dx-x)*blend;
+    y+=(dy-y)*blend;
+    const t=reduced.matches ? 0 : now*.001;
     const size=Math.min(1024, Math.round(canvas.clientWidth*Math.min(2.5,devicePixelRatio*2)));
-    if (!size || gl.isContextLost()) return;
+    if (!size) return;
     if (size!==canvas.width) canvas.width=canvas.height=size;
     gl.viewport(0,0,size,size);
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-    gl.uniform2f(rotation,yaw,pitch);
+    gl.uniform1f(clock,t);
+    gl.uniform2f(rotation,yaw+.045*Math.sin(t*.9),pitch+.025*Math.sin(t*1.35));
+    gl.uniform2f(drift,x,y+.023*Math.sin(t*1.65));
     gl.drawArrays(gl.TRIANGLES,0,vertices.length/9);
+    if (!reduced.matches) wake();
   }
-  function update(x,y) {
-    yaw=x; pitch=Math.max(-.95,Math.min(.95,y));
-    if (!frame) frame=requestAnimationFrame(draw);
+  function update(a,b,offsetX=0,offsetY=0){
+    targetYaw=a;
+    targetPitch=Math.max(-.95,Math.min(.95,b));
+    dx=offsetX; dy=offsetY;
+    wake();
   }
+  function reset(){update(.26,-.28);}
   canvas.onpointerdown=e=>{
-    manual=true;
+    if (!e.isPrimary || e.button!==0) return;
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,a:yaw,b:pitch};
     canvas.setPointerCapture(e.pointerId);
     canvas.focus({preventScroll:true});
   };
-  canvas.onpointermove=e=>{
-    if (canvas.hasPointerCapture(e.pointerId)) update(yaw-e.movementX*.014,pitch+e.movementY*.012);
-    else if (!manual && e.pointerType==='mouse' && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-      update(.26+.7*(.5-e.offsetX/canvas.clientWidth),-.28+.5*(e.offsetY/canvas.clientHeight-.5));
-  };
-  canvas.ondblclick=()=>{manual=false;update(.26,-.28);};
+  canvas.onlostpointercapture=()=>{drag=null;};
+  window.addEventListener('pointermove',e=>{
+    if (!visible || !e.isPrimary) return;
+    if (drag) {
+      if (drag.id===e.pointerId) update(drag.a-(e.clientX-drag.x)*.014,drag.b+(e.clientY-drag.y)*.012);
+    } else if (!reduced.matches && e.pointerType==='mouse') {
+      const u=2*e.clientX/innerWidth-1, v=2*e.clientY/innerHeight-1;
+      // Follow the cursor without jumping a full turn after a long drag.
+      const a=.26-.72*u;
+      update(a+tau*Math.round((yaw-a)/tau),-.28+.4*v,.085*u,-.055*v);
+    }
+  },options);
+  document.documentElement.addEventListener('pointerleave',()=>{
+    if (!drag && !reduced.matches) reset();
+  },options);
+  canvas.ondblclick=reset;
   canvas.onkeydown=e=>{
     const delta={ArrowLeft:[.18,0],ArrowRight:[-.18,0],ArrowUp:[0,-.12],ArrowDown:[0,.12]}[e.key];
-    if (e.key==='Home') canvas.ondblclick();
-    else if (delta) { manual=true; update(yaw+delta[0],pitch+delta[1]); }
+    if (e.key==='Home') reset();
+    else if (delta) update(targetYaw+delta[0],targetPitch+delta[1]);
     else return;
     e.preventDefault();
   };
-  const resize=new ResizeObserver(()=>update(yaw,pitch));
-  canvas.onwebglcontextlost=()=>{resize.disconnect();canvas.remove();image.hidden=false;};
+  reduced.addEventListener('change',reset,options);
+  document.addEventListener('visibilitychange',wake,options);
+  const observer=new IntersectionObserver(([entry])=>{
+    visible=entry.isIntersecting;
+    wake();
+  });
+  const resize=new ResizeObserver(wake);
+  canvas.onwebglcontextlost=()=>{
+    events.abort();
+    cancelAnimationFrame(frame);
+    observer.disconnect();
+    resize.disconnect();
+    canvas.remove();
+    image.hidden=false;
+  };
   image.after(canvas);
   image.hidden=true;
+  observer.observe(canvas);
   resize.observe(canvas);
-  draw();
 }

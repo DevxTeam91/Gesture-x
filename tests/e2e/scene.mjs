@@ -14,12 +14,32 @@ try {
   page.on('console',m=>{if(m.text().includes('static hand')) console.log(m.text());});
   for(const view of ['popup','settings','lab']){
     await page.setViewport({width:view==='popup'?540:1360,height:view==='popup'?560:900});
+    await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'no-preference'}]);
     await page.goto(root+'/src/'+view+'/'+(view==='lab'?'index':view)+'.html');
     const hand=await page.waitForSelector('.hand-scene',{visible:true,timeout:6000});
     await page.evaluate(()=>document.fonts.ready);
     await page.waitForFunction(()=>document.getAnimations().every(a=>a.effect.getTiming().iterations===Infinity || a.playState==='finished'));
     const capture=async()=>{await hand.evaluate(el=>el.blur());return hand.screenshot();};
     await page.screenshot({path:'dist/'+view+'.png',fullPage:true});
+    const readAngle=()=>hand.evaluate(el=>{
+      const gl=el.getContext('webgl'), p=gl.getParameter(gl.CURRENT_PROGRAM);
+      return gl.getUniform(p,gl.getUniformLocation(p,'angle'))[0];
+    });
+    await page.mouse.move(10,30,{steps:4});
+    const waitAngle=async predicate=>{
+      for (let n=0;n<35;n++) {
+        const value=await readAngle();
+        if (predicate(value)) return;
+        await new Promise(resolve=>setTimeout(resolve,60));
+      }
+      assert.fail('Tracking failed: '+view+' angle '+await readAngle());
+    };
+    await waitAngle(a=>a>.65);
+    await page.mouse.move(page.viewport().width-10,30);
+    await waitAngle(a=>a<0);
+    await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    await waitAngle(a=>Math.abs(a-.26)<.0001);
     const before=await hand.screenshot();
     const {x,y,width,height}=await hand.boundingBox();
     await page.mouse.move(x+width*.5,y+height*.5);
@@ -33,6 +53,7 @@ try {
     assert(!before.equals(await capture()));
     await hand.focus();
     await page.keyboard.press('Home');
+    await waitAngle(a=>Math.abs(a-.26)<.0001);
     assert(before.equals(await capture()));
     if(view==='lab'){
       await page.click('#camera');

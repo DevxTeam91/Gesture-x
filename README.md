@@ -122,9 +122,10 @@ npm run package
 
 ### Interactive WebGL preview
 
-Drag the 3D hand in the popup, settings or live dashboard to rotate it. Use the
+The 3D hand follows the pointer across the popup, settings and live dashboard.
+Drag to rotate it manually. Reduced motion disables idle animation and tracking. Use the
 arrow keys for fine adjustments and Home or double-click to reset. The hand
-renders locally on demand. Static artwork appears when WebGL is unavailable.
+renders locally and pauses when out of view. Static artwork appears when WebGL is unavailable.
 
 ### What the tests measure
 
