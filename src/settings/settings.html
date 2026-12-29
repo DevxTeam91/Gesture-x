@@ -4,10 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Gesture X — Settings</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Orbitron:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="settings.css" />
+<link rel="stylesheet" href="../shared/hand-scene.css">
 </head>
 <body>
 
@@ -15,16 +13,11 @@
     <!-- Sidebar -->
     <nav class="sidebar" aria-label="Settings navigation">
       <div class="sidebar-brand">
-        <div class="sidebar-logo" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <path d="M9 11V6a1 1 0 0 1 2 0v5M11 10V5a1 1 0 0 1 2 0v5M13 10V6a1 1 0 0 1 2 0v5M7 13V9a1 1 0 0 1 2 0v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M7 13c0 3.866 3.134 7 7 7 3.866 0 7-3.134 7-7V9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-          </svg>
-        </div>
-        <span class="sidebar-brand-name">Gesture X</span>
+        <span class="sidebar-brand-name">GESTURE <b>X</b></span>
       </div>
 
       <ul class="nav-list" role="list">
+        <li><a class="nav-item" style="color:var(--orange);text-decoration:none" href="../lab/index.html" target="_blank">Live testing &#8599;</a></li>
         <li>
           <button class="nav-item active" data-section="general" id="nav-general" aria-current="page" aria-controls="section-general">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -50,7 +43,7 @@
               <path d="M12 2v7" stroke="currentColor" stroke-width="1.8"/>
               <path d="M5 9h14" stroke="currentColor" stroke-width="1.8"/>
             </svg>
-            Virtual Mouse
+            Air Mouse
           </button>
         </li>
         <li>
@@ -94,23 +87,19 @@
 
       <!-- General -->
       <section id="section-general" class="settings-section active" aria-labelledby="general-heading">
-        <div class="dashboard-grid">
-          
-          <!-- Column 1, Row 1: General Parameters -->
-          <div class="card panel-general">
-            <div class="card-header">
-              <span class="card-header-title">General Parameters</span>
-            </div>
-            <div class="panel-general-content">
-              <h2 class="massive-title">GENERAL</h2>
-              <p class="massive-subtitle">CORE GESTURE X BEHAVIOUR AND RECOGNITION SETTINGS</p>
-            </div>
+        <div class="brand-hero">
+          <div>
+            <span>01 / GENERAL SETTINGS</span>
+            <h1 id="general-heading">POINT. SPEAK. <b>CONTROL.</b></h1>
+            <p>Hands-free browser control</p>
           </div>
-
-          <!-- Column 2, Row 1: Recognition Core Status -->
+          <img src="../assets/gesture-hand.png" alt="">
+        </div>
+        <div class="dashboard-grid">
+          <!-- Column 2, Row 1: Controls -->
           <div class="card panel-recognition">
             <div class="card-header">
-              <span class="card-header-title">Recognition Core Status</span>
+              <span class="card-header-title">Controls</span>
             </div>
             <div class="card-row">
               <div class="card-row-info">
@@ -126,7 +115,7 @@
             <div class="card-row">
               <div class="card-row-info">
                 <span class="card-row-label">Voice Recognition</span>
-                <span class="card-row-desc">Always-on voice command processing</span>
+                <span class="card-row-desc">Uses browser speech recognition. Audio may be processed online.</span>
               </div>
               <label class="toggle-switch" for="s-voice-toggle">
                 <input type="checkbox" id="s-voice-toggle" data-setting="enableVoice" role="switch" />
@@ -135,10 +124,10 @@
             </div>
           </div>
 
-          <!-- Column 3, Row 1: Feedback System Status -->
+          <!-- Column 3, Row 1: Feedback -->
           <div class="card panel-feedback">
             <div class="card-header">
-              <span class="card-header-title">Feedback System Status</span>
+              <span class="card-header-title">Feedback</span>
             </div>
             <div class="card-row">
               <div class="card-row-info">
@@ -161,12 +150,23 @@
                 <span class="toggle-track"><span class="toggle-thumb"></span></span>
               </label>
             </div>
+            <div class="card-divider"></div>
+            <div class="card-row">
+              <div class="card-row-info">
+                <span class="card-row-label">Spoken feedback</span>
+                <span class="card-row-desc">Acknowledge commands before acting</span>
+              </div>
+              <label class="toggle-switch" for="s-speech-toggle">
+                <input type="checkbox" id="s-speech-toggle" role="switch" aria-label="Spoken feedback">
+                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              </label>
+            </div>
           </div>
 
-          <!-- Column 1, Row 2: Gesture Fine-Tuning Console -->
+          <!-- Column 1, Row 2: Gesture response -->
           <div class="card panel-tuning">
             <div class="card-header">
-              <span class="card-header-title">Gesture Fine-Tuning Console</span>
+              <span class="card-header-title">Gesture response</span>
             </div>
             
             <div class="tuning-content">
@@ -182,7 +182,7 @@
               <div class="slider-row mt-16">
                 <div class="card-row-info">
                   <label class="card-row-label" for="hold-slider">Hold Duration</label>
-                  <span class="card-row-desc">Time to hold a gesture before it's confirmed</span>
+                  <span class="card-row-desc">Pinch and Thumbs Up need an extra 100 ms to avoid accidental triggers</span>
                 </div>
                 <div class="slider-value-badge" id="hold-value">300ms</div>
               </div>
@@ -202,7 +202,7 @@
           <!-- Column 2, Row 2: Advanced Calibration Monitor -->
           <div class="card panel-calibration placeholder-panel">
             <div class="card-header">
-              <span class="card-header-title">Advanced Calibration Monitor (New)</span>
+              <span class="card-header-title">Live hand tracking</span>
             </div>
             <div class="placeholder-content">
               <!-- Hand Wireframe SVG -->
@@ -219,31 +219,8 @@
                 </g>
               </svg>
               <div class="telemetry-status">
-                HAND CR CALIBRATION: OPTIMAL<br/>SENSOR FEED: ACTIVE
+                Camera inactive
               </div>
-            </div>
-          </div>
-
-          <!-- Column 3, Row 2: Telemetry Graph -->
-          <div class="card panel-telemetry placeholder-panel">
-            <div class="card-header">
-              <span class="card-header-title">Telemetry Graph (New)</span>
-            </div>
-            <div class="placeholder-content">
-              <div class="telemetry-stats-row">
-                <span class="telemetry-label">PROCESSING LOAD: 64%</span>
-                <span class="telemetry-label">FPS MONITOR: 60</span>
-              </div>
-              <svg viewBox="0 0 300 100" class="telemetry-chart" preserveAspectRatio="none">
-                <path d="M0 80 Q10 40 20 60 T40 50 T60 90 T80 20 T100 40 T120 10 T140 70 T160 30 T180 50 T200 20 T220 60 T240 10 T260 80 T280 30 T300 50 L300 100 L0 100 Z" 
-                      fill="url(#chart-gradient)" stroke="var(--cyan)" stroke-width="2"/>
-                <defs>
-                  <linearGradient id="chart-gradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="var(--cyan)" stop-opacity="0.4"/>
-                    <stop offset="100%" stop-color="var(--cyan)" stop-opacity="0"/>
-                  </linearGradient>
-                </defs>
-              </svg>
             </div>
           </div>
 
@@ -254,7 +231,7 @@
       <section id="section-gestures" class="settings-section" aria-labelledby="gestures-heading" hidden>
         <div class="section-header">
           <h1 class="section-title" id="gestures-heading">Gesture Bindings</h1>
-          <p class="section-desc">Map each hand gesture to a browser command.</p>
+          <p class="section-desc">Point with your index finger and fold the other three fingers. Hold steady, then relax to repeat. Left and right follow the mirrored preview.</p>
         </div>
         <div class="card" id="gesture-bindings-card">
           <!-- Populated by settings.js -->
@@ -262,18 +239,18 @@
         </div>
       </section>
 
-      <!-- Virtual Mouse -->
+      <!-- Air Mouse -->
       <section id="section-mouse" class="settings-section" aria-labelledby="mouse-heading" hidden>
         <div class="section-header">
-          <h1 class="section-title" id="mouse-heading">Virtual Mouse Mode</h1>
-          <p class="section-desc">Control the Windows OS mouse cursor using hand tracking.</p>
+          <h1 class="section-title" id="mouse-heading">Air Mouse</h1>
+          <p class="section-desc">Move with your index finger. Pinch to click, make a fist to right-click or give a thumbs up to double-click. Hold three fingers up to drag, move a peace sign to scroll or show an open palm to pause.</p>
         </div>
 
         <div class="card">
           <div class="card-row">
             <div class="card-row-info">
-              <span class="card-row-label">Virtual Mouse Mode</span>
-              <span class="card-row-desc">Enable AI Hand Mouse Control (Requires Native Messaging Host)</span>
+              <span class="card-row-label">Air Mouse</span>
+              <span class="card-row-desc">Requires the Windows helper. Browser hand shortcuts pause while Air Mouse is on.</span>
             </div>
             <label class="toggle-switch" for="s-virtual-mouse-toggle">
               <input type="checkbox" id="s-virtual-mouse-toggle" data-setting="enableVirtualMouse" role="switch" />
@@ -316,7 +293,7 @@
       <section id="section-voice" class="settings-section" aria-labelledby="voice-heading" hidden>
         <div class="section-header">
           <h1 class="section-title" id="voice-heading">Voice Commands</h1>
-          <p class="section-desc">Built-in phrases recognized by Gesture X.</p>
+          <p class="section-desc">Speak a full command. Alt+Shift+V toggles the microphone while controls are running. A stopped microphone cannot hear commands.</p>
         </div>
         <div class="card" id="voice-commands-card">
           <p class="card-loading">Loading voice commands…</p>
@@ -332,7 +309,7 @@
         <div class="card">
           <div class="card-row-info mb-12">
             <span class="card-row-label">Theme</span>
-            <span class="card-row-desc">Choose the popup and HUD color scheme</span>
+            <span class="card-row-desc">Choose the popup, settings and HUD color scheme</span>
           </div>
           <div class="theme-grid" role="radiogroup" aria-label="Theme selection">
             <label class="theme-option" for="theme-dark" aria-label="Dark theme">
@@ -402,5 +379,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script src="settings.js" type="module"></script>
+<script type="module" src="../shared/HandScene.js"></script>
 </body>
 </html>

@@ -1,0 +1,17 @@
+.hand-scene {
+  display:block;
+  width:194px;
+  height:auto;
+  aspect-ratio:1;
+  cursor:grab;
+  touch-action:none;
+  border-radius:50%;
+  background:radial-gradient(ellipse,#0b678e35,transparent 70%);
+  filter:drop-shadow(0 5px 8px #00ccff26);
+}
+.hand-scene:active {cursor:grabbing}
+.hand-scene:focus-visible {outline:2px solid #ff9b40}
+.brand-hero .hand-scene {width:164px}
+.view .hand-scene {width:auto;height:96%;margin:auto;transform:none;z-index:1}
+.view:has(video.active) .hand-scene {display:none}
+@media(max-width:850px){.brand-hero .hand-scene{width:124px}}

@@ -9,7 +9,7 @@
 - **🤲 Hand Gesture Control:** Scroll, switch tabs, navigate back/forward, and more using simple hand gestures.
 - **🎙️ Voice Commands:** Navigate the web with short, highly responsive voice commands (e.g., "Back", "New", "Close").
 - **🖱️ Virtual Mouse:** Control your actual computer cursor using your index finger, with complete click and drag support!
-- **🔒 Privacy First:** All video and audio processing happens entirely locally on your device. No data is sent to external servers.
+- **🔒 Privacy First:** Gesture recognition runs locally. The browser may send audio to a remote speech service when voice commands are enabled.
 - **⚙️ Fully Customizable:** Remap gestures, adjust virtual mouse sensitivity, and toggle features on/off in the Settings UI.
 
 ---
@@ -18,7 +18,7 @@
 
 Gesture X supports several hand shapes out-of-the-box. You can bind these to any browser action (like scrolling or changing tabs) in the extension's Settings page.
 
-- **Swipe Left / Right / Up / Down** (Hand movement)
+- **Point Left / Right / Up / Down** — extend only your index finger, hold steady, then relax before repeating. Defaults are Back, Forward, Scroll Up and Scroll Down.
 - **Peace Sign** ✌️
 - **Open Palm** 🖐️
 - **Thumbs Up / Down** 👍 👎
@@ -33,7 +33,7 @@ When the **Virtual Mouse** is enabled in Settings, the Python backend takes over
 
 | Action | Gesture to use |
 | :--- | :--- |
-| **Move Cursor** | Move your open hand or index finger. |
+| **Move Cursor** | Point your index finger and move your hand. |
 | **Left Click** | **Pinch** (Bring thumb and index finger together). |
 | **Right Click** | **Fist** (Closed hand). |
 | **Double Click**| **Thumbs Up** (Thumb pointing up). |
@@ -93,8 +93,8 @@ Since Gesture X is not yet on the Chrome Web Store, you need to load it locally:
 3. Load the unpacked extension in Chrome via `chrome://extensions/`.
 4. To enable the Virtual Mouse, you must register the local Python host manually:
    - Ensure Python 3.10+ is installed on your Windows PC.
-   - Open a terminal and run `python src/python_backend/install_host.py`.
-   - Provide your Chrome Extension ID when prompted to link them together.
+   - Build and register the helper using the [Windows setup steps](installer/README.md).
+   - Air Mouse pauses browser gesture shortcuts until you turn it off. Voice commands remain available.
 
 ---
 
@@ -107,6 +107,38 @@ npm run test
 # Run End-to-End Tests (Puppeteer)
 npm run test:e2e
 
+# Run 20 automated attempts per gesture, voice phrase and Air Mouse scenario
+npm run test:repeat
+
+# Check popup, settings, native host integration and live dashboard
+npm run test:controls
+npm run test:mouse
+npm run test:lab
+npm run test:scene
+
 # Package for Chrome Web Store
 npm run package
 ```
+
+### Interactive WebGL preview
+
+Drag the 3D hand in the popup, settings or live dashboard to rotate it. Use the
+arrow keys for fine adjustments and Home or double-click to reset. The hand
+renders locally on demand. Static artwork appears when WebGL is unavailable.
+
+### What the tests measure
+
+The repeat suite injects hand landmarks and model labels into GestureEngine and
+transcripts into SpeechEngine in an isolated Chrome profile. It checks one
+recognition per input, then runs separate browser action checks. The Windows
+host tests replay mouse frames with the Windows input API mocked. The host
+integration test requires a registered local helper. Set PUPPETEER_EXECUTABLE_PATH
+if Chrome for Testing is installed outside Puppeteer's cache.
+
+For live accuracy, open **Live testing & calibration** in the popup. Starting a
+sensor disables normal controls. Select a gesture or voice phrase and start a
+20-attempt round. Point with the index finger and curl the remaining fingers.
+For voice, speak after GO. Export CSV before closing the tab. Response time
+includes the time from GO to speaking or posing. The voice notes distinguish
+first text, eligible early phrases and final matches. Air Mouse target practice
+simulates a cursor inside the dashboard.

@@ -227,4 +227,8 @@ export const HUD_CSS = `
     pointer-events: none;
     user-select: none;
   }
+  .toast.light { background: #f7fafc; border-color: #96b7c8; }
+  .toast.light .toast-command { color: #11283a; }
+  .toast.light .toast-label { color: #006478; }
+  .toast.light .toast-badge, .toast.light .hand, .toast.light .toast-watermark { color: #41566b; }
 `;

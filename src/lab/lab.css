@@ -1,0 +1,69 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--blue:#45e8fc;--line:#224555;--orange:#ff9b40;--muted:#a7bfca}
+body{margin:0;background:#04131e linear-gradient(#13344255 1px,transparent 1px);background-size:100% 36px;color:#edf7ff;font:14px "Segoe UI",sans-serif}
+main{max-width:1180px;margin:auto;padding:0 30px 50px}
+header,.intro,.bar,.actions,nav,.metrics{display:flex;align-items:center;gap:12px}
+header{height:76px;border-bottom:1px solid var(--line);gap:24px}
+header a{font:bold 25px Arial;color:inherit;text-decoration:none}
+b,span,output{color:var(--blue)}
+header b{border-bottom:3px solid var(--orange)}
+header button{margin-left:auto}
+.intro,.bar{justify-content:space-between}
+.intro{margin-top:26px}
+h1{font:bold clamp(24px,3.2vw,42px) Arial;letter-spacing:-1.2px;margin:6px 0}
+small,span,.metrics div,th{font: bold 12px Consolas,monospace;letter-spacing:.7px;text-transform:uppercase}
+small{color:var(--orange)}
+p{color:var(--muted);line-height:1.5;margin:12px 0}
+button,select{background:#0f3041;border:1px solid #31596a;border-radius:6px;padding:10px 15px;color:inherit;font:600 14px "Segoe UI";cursor:pointer}
+button:hover,select:hover{border-color:var(--blue)}
+button:disabled{opacity:.5;cursor:default}
+#camera,#run{background:var(--orange);color:#061521;border-color:transparent}
+#mic,.chosen{color:var(--blue);border-color:var(--blue)}
+.grid{display:grid;grid-template-columns:1.55fr 1fr;gap:18px}
+section{background:#0b2330;border:1px solid var(--line);border-radius:12px;min-width:0;overflow:hidden}
+.bar{padding:15px 20px;border-bottom:1px solid var(--line);font-size:16px}
+.view{position:relative;background:#041722;aspect-ratio:16/9;overflow:hidden}
+.view>*{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.view img{height:90%;margin:auto;mask-image:radial-gradient(ellipse 40% 65%,black 50%,transparent)}
+video,canvas{transform:scaleX(-1);object-fit:fill}
+video:not(.active){visibility:hidden}
+.view:has(.active) img{display:none}
+#pad{background:#051b29bb}
+i{position:absolute;border-radius:50%;transform:translate(-50%,-50%)}
+#target{width:52px;height:52px;border:2px solid var(--orange);background:#ff9b4033;left:50%;top:50%}
+#cursor{width:15px;height:15px;background:var(--blue);box-shadow:0 0 12px cyan}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);padding:18px;border-block:1px solid var(--line)}
+.metrics div,th,label{color:var(--muted)}
+.metrics strong{display:block;color:var(--blue);font:600 17px "Segoe UI";margin-top:6px;letter-spacing:0;text-transform:none}
+.inside{padding:18px}
+nav button{flex:1;padding:9px 4px}
+label{display:block;margin:15px 0 7px}
+select,input,#run{display:block;width:100%;margin-top:6px;accent-color:var(--blue)}
+output{float:right}
+.prompt{border-left:3px solid var(--orange);background:#061b29;padding:16px;margin:18px 0}
+h2{margin:6px 0;font-size:24px}
+.prompt p,#last{margin-bottom:0}
+#words,.report p{margin:16px 20px;overflow-wrap:anywhere}
+.report{margin-top:18px}
+.table{max-height:330px;overflow:auto}
+table{border-collapse:collapse;width:100%;text-align:left}
+td,th{padding:12px 18px;border-bottom:1px solid var(--line)}
+th{position:sticky;top:0;background:#102f40}
+.good{color:var(--blue)}.bad{color:var(--orange)}
+@media(max-width:850px){.grid{grid-template-columns:1fr}header span{display:none}.intro{align-items:start;flex-direction:column}main{padding:0 12px 24px}.metrics{grid-template-columns:1fr 1fr}.bar{flex-wrap:wrap}}
+#coach{padding:12px 20px;background:#061b29;border-left:3px solid var(--orange)} #advice{font-size:16px;margin-top:5px;min-height:42px} td:last-child{min-width:185px}
+
+section{background:linear-gradient(145deg,#ffffff08,transparent 60%),#0b2330;box-shadow:inset 0 1px #ffffff1a,0 4px #010d15,0 12px 24px #0003}
+.view,.prompt {box-shadow:inset 0 4px 16px #0004}
+button{box-shadow:inset 0 1px #ffffff24,0 3px #03131c,0 6px 10px #001a2844}
+#run,#camera{background-image:linear-gradient(#ffffff38,transparent);box-shadow:0 3px #a65316,0 6px 14px #ff9b401f}
+button:active{transform:translateY(2px)}
+
+.metrics>div {background:linear-gradient(155deg,#ffffff0c,transparent 62%);box-shadow:inset 0 1px #ffffff18,inset 0 -3px #00101c40}
+.metrics strong {text-shadow:0 2px #00131d,0 0 14px #42eafe25}
+.prompt {background-image:radial-gradient(ellipse at top right,#2edfee18,transparent 65%);box-shadow:inset 0 3px 10px #00131d99,0 1px #ffffff21}
+nav button.chosen {box-shadow:inset 0 2px 5px #00192566,0 1px #ffffff28}
+@media (prefers-reduced-motion:no-preference) {
+  button {transition:transform .14s ease}
+  button:enabled:hover:not(:active):not(.chosen) {transform:translateY(-2px)}
+}

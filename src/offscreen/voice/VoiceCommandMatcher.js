@@ -1,24 +1,5 @@
-/**
- * @fileoverview Gesture X — VoiceCommandMatcher
- *
- * Converts a raw speech recognition transcript into a structured command match.
- *
- * Matching pipeline:
- *  1. Normalize transcript (lowercase, strip punctuation, collapse whitespace)
- *  2. Exact phrase match — O(n), highest confidence
- *  3. Contains match — transcript contains the full command phrase
- *  4. Word-overlap fuzzy match — catches minor mis-recognitions
- *  5. Return the highest-scoring match above the confidence threshold
- *
- * The command vocabulary is a flat array of { phrase, commandId } pairs.
- * Aliases (multiple phrases → same command) are first-class entries.
- *
- * Design decisions:
- *  - No regex / ML — fast, deterministic, debuggable.
- *  - Confidence is a normalized 0–1 score, not the browser's raw SpeechResult score.
- *  - Short phrases (≤2 words) require higher word-overlap to prevent false positives.
- */
-
+/** Match exact commands, polite requests and dictation. Only long scroll
+ * requests allow word reordering, with no extra or missing words. */
 import { CommandId } from '../../shared/constants.js';
 import { createLogger } from '../../shared/Logger.js';
 
@@ -96,17 +77,24 @@ const VOICE_COMMANDS = [
   { phrase: 'save page',            commandId: CommandId.BOOKMARK_ADD  },
   { phrase: 'add bookmark',         commandId: CommandId.BOOKMARK_ADD  },
 
+  { phrase: 'open a new tab', commandId: CommandId.TAB_NEW },
+  { phrase: 'switch to next tab', commandId: CommandId.TAB_NEXT },
+  { phrase: 'switch to previous tab', commandId: CommandId.TAB_PREV },
+  { phrase: 'reopen last tab', commandId: CommandId.TAB_REOPEN },
+  { phrase: 'close current tab', commandId: CommandId.TAB_CLOSE },
+  ...['voice', 'voice commands', 'gesture', 'gestures', 'gesture control', 'air mouse', 'virtual mouse'].flatMap(noun => {
+    const feature = noun.startsWith('voice') ? 'VOICE' : noun.endsWith('mouse') ? 'MOUSE' : 'GESTURES';
+    return ['on','off'].flatMap(state =>
+      ['turn ' + state + ' ' + noun, 'turn ' + noun + ' ' + state, noun + ' ' + state,
+       (state === 'on' ? 'enable ' : 'disable ') + noun].map(phrase =>
+        ({ phrase, commandId: CommandId['SYSTEM_' + feature + '_' + state.toUpperCase()] })));
+  }),
   // System Controls
-  { phrase: 'turn on gestures',       commandId: CommandId.SYSTEM_GESTURES_ON  },
-  { phrase: 'turn off gestures',      commandId: CommandId.SYSTEM_GESTURES_OFF },
-  { phrase: 'turn on virtual mouse',  commandId: CommandId.SYSTEM_MOUSE_ON     },
-  { phrase: 'turn off virtual mouse', commandId: CommandId.SYSTEM_MOUSE_OFF    },
 
   // Aliases for speed
   { phrase: 'back',                 commandId: CommandId.NAV_BACK      },
   { phrase: 'forward',              commandId: CommandId.NAV_FORWARD   },
   { phrase: 'home',                 commandId: CommandId.NAV_HOME      },
-  { phrase: 'refresh',              commandId: CommandId.NAV_RELOAD    },
   { phrase: 'close',                commandId: CommandId.TAB_CLOSE     },
   { phrase: 'new',                  commandId: CommandId.TAB_NEW       },
 ];
@@ -148,41 +136,22 @@ export class VoiceCommandMatcher {
   match(rawTranscript) {
     if (!rawTranscript || typeof rawTranscript !== 'string') return null;
 
-    const normalized = normalize(rawTranscript);
+    const normalized = normalize(rawTranscript)
+      .replace(/^open (?:a )?new tap$/, 'open new tab')
+      .replace(/^open (?:a )?newtab$/, 'open new tab')
+      .replace(/^open (?:a )?new browser tab$/, 'open new tab')
+      .replace(/^turn of /, 'turn off ')
+      .replace(/^turn (on|off) the /, 'turn $1 ')
+      .replace(/^(turn (?:on|off) )gestures? controls?$/, '$1gesture control');
     if (!normalized) return null;
 
-    log.debug(`Matching: "${normalized}" (raw: "${rawTranscript}")`);
-
-    // Check dynamic prefix commands (e.g. "type hello world")
-    const typePrefixes = ['type ', 'write ', 'enter '];
-    for (const prefix of typePrefixes) {
-      if (normalized.startsWith(prefix)) {
-        // Extract the payload, preserving original case if possible
-        // We use the raw transcript to preserve case, but we need to find where the prefix ends.
-        const lowerRaw = rawTranscript.toLowerCase();
-        const prefixIndex = lowerRaw.indexOf(prefix);
-        let textPayload = '';
-        
-        if (prefixIndex !== -1) {
-          textPayload = rawTranscript.slice(prefixIndex + prefix.length).trim();
-        } else {
-          // Fallback if punctuation messed up the raw index
-          textPayload = normalized.slice(prefix.length).trim();
-        }
-
-        if (textPayload) {
-          log.info(`Matched dynamic text command: "${prefix}" → ${textPayload}`);
-          return {
-            commandId: CommandId.TYPE_TEXT,
-            phrase: prefix + '<text>',
-            transcript: rawTranscript,
-            confidence: 1.0,
-            matchType: 'exact',
-            text: textPayload
-          };
-        }
-      }
+    // Dictation preserves punctuation, non-English text and the original case.
+    const dictation = rawTranscript.trim().match(/^(type|write|enter)\s+(.+)$/i);
+    if (dictation) {
+      return { commandId: CommandId.TYPE_TEXT, phrase: dictation[1] + ' <text>',
+        transcript: rawTranscript, confidence: 1, matchType: 'exact', text: dictation[2].trim() };
     }
+
 
     let bestMatch = null;
 
@@ -202,7 +171,7 @@ export class VoiceCommandMatcher {
     }
 
     if (!bestMatch || bestMatch.confidence < MIN_CONFIDENCE) {
-      log.debug(`No match for: "${normalized}"`);
+
       return null;
     }
 
@@ -239,7 +208,7 @@ export class VoiceCommandMatcher {
 function normalize(str) {
   return str
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, '')   // remove punctuation
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')   // remove punctuation
     .replace(/\s+/g, ' ')           // collapse whitespace
     .trim();
 }
@@ -258,42 +227,16 @@ function score(transcript, phrase, commandId) {
     return { commandId, confidence: 1.0, matchType: 'exact' };
   }
 
-  // 2. Transcript starts with the phrase exactly
-  //    e.g. "go back please" → matches "go back"
-  if (transcript.startsWith(phrase)) {
-    return { commandId, confidence: 0.95, matchType: 'contains' };
+  // Accept polite requests without matching unrelated speech or negations.
+  const request = transcript
+    .replace(/^(?:(?:can|could|would) you |please )+/, '')
+    .replace(/(?: for me| please| and thank you| thank you)+$/, '');
+  if (request === phrase) return { commandId, confidence: 0.95, matchType: 'contains' };
+
+  // Only tolerate reordered words for long scroll requests with all words present.
+  if (phrase.startsWith('scroll to ') &&
+      request.split(' ').sort().join(' ') === phrase.split(' ').sort().join(' ')) {
+    return { commandId, confidence: 0.8, matchType: 'fuzzy' };
   }
-
-  // 3. Transcript contains the phrase as a whole substring
-  if (transcript.includes(phrase)) {
-    return { commandId, confidence: 0.88, matchType: 'contains' };
-  }
-
-  // 4. Word-overlap fuzzy match
-  const phraseWords      = phrase.split(' ');
-  const transcriptWords  = new Set(transcript.split(' '));
-  let   matchingWords    = 0;
-
-  for (const word of phraseWords) {
-    if (transcriptWords.has(word)) matchingWords++;
-  }
-
-  if (matchingWords === 0) return null;
-
-  let wordOverlap = matchingWords / phraseWords.length;
-
-  // Penalty for short phrases (≤2 words) — must match all words
-  if (phraseWords.length <= 2 && matchingWords < phraseWords.length) {
-    return null; // Require 100% match for short phrases
-  }
-
-  // Bonus for matching all words in the phrase (just not in order)
-  if (matchingWords === phraseWords.length) {
-    wordOverlap = Math.min(1, wordOverlap + 0.05);
-  }
-
-  const confidence = wordOverlap * 0.8; // fuzzy match caps at 80% confidence
-  if (confidence < MIN_CONFIDENCE) return null;
-
-  return { commandId, confidence, matchType: 'fuzzy' };
+  return null;
 }

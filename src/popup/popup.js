@@ -118,6 +118,14 @@ async function refreshState() {
   }
 }
 
+const systemLight = matchMedia('(prefers-color-scheme: light)');
+function applyTheme() {
+  const theme = currentState?.settings.theme;
+  document.documentElement.dataset.theme =
+    theme === 'light' || (theme === 'system' && systemLight.matches) ? 'light' : 'dark';
+}
+systemLight.addEventListener('change', applyTheme);
+
 /**
  * Renders the full UI from session and settings state.
  *
@@ -125,6 +133,9 @@ async function refreshState() {
  * @param {object} settings
  */
 function renderState(session, settings) {
+  currentState = { session, settings };
+  applyTheme();
+  document.getElementById('app-version').textContent = 'GESTURE X // v' + chrome.runtime.getManifest().version;
   // Power button
   setActive(session.isActive);
 
@@ -132,14 +143,15 @@ function renderState(session, settings) {
   setCardActive(cameraCard, cameraStatus, cameraDot, session.cameraActive, 'Active', 'Inactive');
 
   // Mic card — show error label if mic is blocked
-  const micLabel = session.micError ? 'Blocked' : (session.micActive ? 'Listening' : 'Inactive');
+  const micLabel = session.micError ? 'Error' : session.micActive ? 'Listening'
+    : ({ STARTING: 'Starting', RESTARTING: 'Retrying' }[session.micState] ?? 'Inactive');
   setCardActive(micCard, micStatus, micDot, session.micActive, micLabel, micLabel);
 
   // Permission banner — show if camera or mic is blocked
   if (session.micError) {
-    showPermissionBanner('Microphone access is blocked.', 'chrome://settings/content/microphone');
+    showPermissionBanner(session.micError, 'chrome://settings/content/microphone');
   } else if (session.cameraError) {
-    showPermissionBanner('Camera access is blocked.', 'chrome://settings/content/camera');
+    showPermissionBanner('Camera unavailable. Check camera access.', 'chrome://settings/content/camera');
   } else {
     hidePermissionBanner();
   }
@@ -154,6 +166,13 @@ function renderState(session, settings) {
   voiceToggle.checked = settings.enableVoice ?? true;
   voiceToggle.setAttribute('aria-checked', String(voiceToggle.checked));
 
+  const mouseHint = document.getElementById('mouse-hint');
+  mouseHint.textContent = settings.enableVirtualMouse && session.isActive
+    ? (session.mouseStatus ?? 'Connecting') : 'Windows cursor control';
+  mouseHint.classList.toggle('error', mouseHint.textContent === 'Host unavailable');
+  document.getElementById('gesture-hint').textContent =
+    settings.enableVirtualMouse ? 'Shortcuts paused during Air Mouse' : 'Browser shortcuts';
+
   // Last activity
   renderActivity(session);
 }
@@ -167,10 +186,13 @@ function renderState(session, settings) {
  * @param {boolean} active
  */
 function setActive(active) {
+  const status = active ? 'ONLINE' : 'OFFLINE';
+  document.getElementById('system-status').textContent = 'SYSTEM ' + status;
+  document.querySelector('.status-row').classList.toggle('active', active);
   powerBtn.classList.toggle('active', active);
   powerBtn.setAttribute('aria-pressed', String(active));
   powerRing.classList.toggle('active', active);
-  powerStatusText.textContent = active ? 'On' : 'Off';
+  powerStatusText.textContent = active ? 'Stop controls' : 'Start controls';
   powerStatusText.classList.toggle('active', active);
 }
 
@@ -186,7 +208,7 @@ function setActive(active) {
 function setCardActive(card, statusEl, dotEl, active, activeLabel, inactiveLabel) {
   card.classList.toggle('active', active);
   statusEl.textContent = active ? activeLabel : inactiveLabel;
-  dotEl.setAttribute('aria-label', `${statusEl.parentElement.querySelector('.status-card-label')?.textContent} ${active ? 'active' : 'inactive'}`);
+  dotEl.setAttribute('aria-label', `${card.id.split('-')[0]} ${active ? 'active' : 'inactive'}`);
 }
 
 /**
@@ -196,13 +218,11 @@ function setCardActive(card, statusEl, dotEl, active, activeLabel, inactiveLabel
 function renderActivity(session) {
   const lastGesture = session.lastGesture;
   const lastVoice   = session.lastVoiceCmd;
-  const lastTs      = session.lastGestureTs || 0;
-
+  const lastTs = Math.max(session.lastGestureTs || 0, session.lastVoiceTs || 0);
   if (lastGesture || lastVoice) {
-    const label = lastGesture
-      ? formatGestureLabel(lastGesture)
-      : `"${lastVoice}"`;
-    const type  = lastGesture ? 'gesture' : 'voice';
+    const voice = lastVoice && (!lastGesture || session.lastVoiceTs > session.lastGestureTs);
+    const label = formatGestureLabel(voice ? lastVoice : lastGesture);
+    const type = voice ? 'voice' : 'gesture';
 
     activityContent.innerHTML = '';
     const chip = document.createElement('span');
@@ -295,7 +315,7 @@ function attachEventListeners() {
     e.preventDefault();
     // chrome:// URLs cannot be opened via window.open from extensions;
     // we open the extension permissions page instead.
-    chrome.tabs.create({ url: 'chrome://settings/content/camera' });
+    chrome.tabs.create({ url: permBannerLink.dataset.fixUrl });
   });
 
   // Settings button (header icon)

@@ -64,9 +64,11 @@ export class GestureEngine {
 
   /** @type {boolean} */
   #initialized = false;
+  #sensitivity = 0.7;
 
   /** @type {boolean} */
   #isVirtualMouseMode = false;
+  #tracking = false;
 
   /** @type {number} Total frames processed. */
   #frameCount = 0;
@@ -77,7 +79,10 @@ export class GestureEngine {
   /**
    * @param {HTMLCanvasElement} canvas - The offscreen canvas for frame drawing.
    */
-  constructor(canvas) {
+  #preview;
+
+  constructor(canvas, preview = null) {
+    this.#preview = preview;
     if (!(canvas instanceof HTMLCanvasElement)) {
       throw new GestureXError(
         'GestureEngine requires an HTMLCanvasElement',
@@ -124,7 +129,8 @@ export class GestureEngine {
       ComponentId.OFFSCREEN
     );
     const settings = response?.settings || {};
-    this.#isVirtualMouseMode = settings.enableVirtualMouse === true;
+    this.#isVirtualMouseMode = !this.#preview && settings.enableVirtualMouse === true;
+    this.#sensitivity = settings.sensitivity ?? 0.7;
 
     // Create debouncer with current settings
     this.#debouncer = new GestureDebouncer({
@@ -145,9 +151,11 @@ export class GestureEngine {
         },
         runningMode: "VIDEO",
         numHands: MEDIAPIPE_CONFIG.numHands,
-        minHandDetectionConfidence: settings.sensitivity ?? MEDIAPIPE_CONFIG.minHandDetectionConfidence,
+        // The slider controls gesture classification. Raising MediaPipe's
+        // detection threshold instead would make hands harder to detect.
+        minHandDetectionConfidence: MEDIAPIPE_CONFIG.minHandDetectionConfidence,
         minHandPresenceConfidence: MEDIAPIPE_CONFIG.minHandPresenceConfidence,
-        minTrackingConfidence: Math.max(0.3, (settings.sensitivity ?? 0.7) - 0.2),
+        minTrackingConfidence: MEDIAPIPE_CONFIG.minTrackingConfidence,
       });
     } catch (err) {
       throw new GestureXError(
@@ -215,12 +223,7 @@ export class GestureEngine {
       holdDuration  ?? 300,
       gestureCooldown ?? 800
     );
-    if (sensitivity !== undefined && this.#recognizer) {
-      this.#recognizer.setOptions({
-        minHandDetectionConfidence: sensitivity,
-        minTrackingConfidence:  Math.max(0.3, sensitivity - 0.2),
-      });
-    }
+    if (sensitivity !== undefined) this.#sensitivity = sensitivity;
   }
 
   /**
@@ -240,6 +243,11 @@ export class GestureEngine {
   }
 
   /** @returns {boolean} */
+  resetTrial() {
+    this.#classifier.reset();
+    this.#debouncer?.reset();
+  }
+
   get isInitialized() { return this.#initialized; }
 
   // -------------------------------------------------------------------------
@@ -255,7 +263,7 @@ export class GestureEngine {
   #onResults(results, timestamp) {
     const hasHand  = results.landmarks?.length > 0;
 
-    sendToRuntime(
+    if (!this.#preview) sendToRuntime(
       MessageType.TELEMETRY_DATA,
       {
         hasHand,
@@ -265,11 +273,17 @@ export class GestureEngine {
     ).catch(() => {});
 
     if (!hasHand) {
+      this.#preview?.frame(null, null);
+      if (this.#tracking && this.#isVirtualMouseMode) {
+        sendToRuntime(MessageType.HAND_TRACKING, { landmarks: [] }, ComponentId.OFFSCREEN);
+      }
+      this.#tracking = false;
       this.#classifier.reset();
       this.#debouncer?.update(null, 'Right', timestamp);
       return;
     }
 
+    this.#tracking = true;
     this.#detectedCount++;
 
     // Use first detected hand
@@ -281,41 +295,26 @@ export class GestureEngine {
     const mlCategory = mlGesture?.categoryName ?? 'None';
     const mlScore    = mlGesture?.score ?? 0;
 
-    // Optional debug logging to trace model output
-    // log.debug(`ML Result: ${mlCategory} (${mlScore.toFixed(2)})`);
-
-    // Map mlCategory directly to GestureLabel to prevent velocity overrides
-    // from breaking continuous drag when the user moves their hand quickly.
-    let rawLabel = null;
-    switch (mlCategory) {
-      case 'Closed_Fist': rawLabel = 'FIST'; break;
-      case 'Open_Palm':   rawLabel = 'OPEN_PALM'; break;
-      case 'Victory':     rawLabel = 'PEACE'; break;
-      case 'Thumb_Up':    rawLabel = 'THUMBS_UP'; break;
-      case 'Thumb_Down':  rawLabel = 'THUMBS_DOWN'; break;
-    }
-
-
-
-    const sensitivity = 0.7;
-
-    // Pass the ML gesture into our classifier, which will prioritize Swipes
-    // and map the MediaPipe ML names to our GestureLabel enums.
+    const sensitivity = this.#sensitivity;
     const classResult = this.#classifier.classify(landmarks, handedness, timestamp, sensitivity, mlCategory, mlScore);
 
+    const palm = getPalmCenter(landmarks);
+    this.#preview?.frame(landmarks, classResult);
     this.#debouncer?.update(
-      classResult.label ? classResult : null,
+      !this.#isVirtualMouseMode && classResult.label ? classResult : null,
       handedness,
-      timestamp
+      timestamp,
+      palm
     );
+
+    if (this.#preview) return;
 
     // Stream raw hand tracking data for continuous drag features (1-to-1 tracking)
     // and Virtual Mouse Mode Native Messaging.
-    const palm = getPalmCenter(landmarks);
     sendToRuntime(
       MessageType.HAND_TRACKING,
       { 
-        label: rawLabel || classResult.label, 
+        label: classResult.label,
         x: palm.x, 
         y: palm.y,
         landmarks: landmarks, // Sent for virtual mouse
@@ -337,6 +336,7 @@ export class GestureEngine {
    * @param {{ label: string, confidence: number, hand: string, timestamp: number }} event
    */
   #onGestureConfirmed(event) {
+    if (this.#preview) return this.#preview.confirm(event);
     sendToRuntime(
       MessageType.GESTURE_CONFIRMED,
       event,

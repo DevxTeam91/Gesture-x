@@ -8,7 +8,7 @@
  */
 
 import { startKeepAlive, handleKeepAliveAlarm } from './KeepAlive.js';
-import { initializeStorage, getSession, updateSession, getSettings, saveSettings, updateSetting, resetSettings } from '../shared/StorageManager.js';
+import { initializeStorage, getSession, updateSession, getSettings, updateSetting, resetSettings } from '../shared/StorageManager.js';
 import { onMessage, sendToTab, broadcastToAllTabs } from '../shared/MessageBus.js';
 import { validateMessage } from '../shared/CommandSchema.js';
 import { installGlobalErrorHandlers, safeAsync } from '../shared/ErrorHandler.js';
@@ -29,42 +29,60 @@ const log = createLogger('ServiceWorker');
 // ---------------------------------------------------------------------------
 
 let nativePort = null;
-let lastVirtualMouseSettings = null;
+let lastVirtualMouseSettings = '';
+let mouseStatus = 'Off';
+let nextConnect = 0;
 
 function ensureNativePort(settings) {
   if (!settings.enableVirtualMouse) {
-    if (nativePort) {
-      nativePort.disconnect();
-      nativePort = null;
-      log.info('Native port disconnected (Virtual Mouse disabled)');
+    const port = nativePort;
+    nativePort = null;
+    nextConnect = 0;
+    mouseStatus = 'Off';
+    if (port) {
+      try { port.postMessage({ landmarks: [] }); } catch { /* already disconnected */ }
+      port.disconnect();
     }
     return;
   }
-
   if (!nativePort) {
+    if (Date.now() < nextConnect) return;
+    mouseStatus = 'Connecting';
+    lastVirtualMouseSettings = '';
     try {
-      nativePort = chrome.runtime.connectNative('com.gesturex.mouse');
-      nativePort.onDisconnect.addListener(() => {
-        log.warn('Native port disconnected: ' + (chrome.runtime.lastError?.message || 'Unknown error'));
+      const port = chrome.runtime.connectNative('com.gesturex.airmouse');
+      nativePort = port;
+      port.onDisconnect.addListener(() => {
+        const reason = chrome.runtime.lastError?.message;
+        if (port !== nativePort) return;
         nativePort = null;
+        nextConnect = Date.now() + 5000;
+        mouseStatus = 'Host unavailable';
+        log.warn('Air Mouse disconnected', reason);
+        broadcastStatusUpdate();
       });
-      nativePort.onMessage.addListener((msg) => {
-        log.debug('Native msg:', msg);
+      port.onMessage.addListener(msg => {
+        if (nativePort === port && msg.status === 'ready') {
+          mouseStatus = 'Connected';
+          broadcastStatusUpdate();
+        }
       });
-      log.info('Native port connected');
-    } catch (e) {
-      log.error('Failed to connect to native messaging host:', e);
+    } catch (error) {
+      nextConnect = Date.now() + 5000;
+      mouseStatus = 'Host unavailable';
+      log.warn('Air Mouse connection failed', error);
+      return;
     }
   }
-
-  // Send latest settings
-  if (nativePort && settings) {
-    lastVirtualMouseSettings = {
-      cursorSpeed: settings.virtualMouseSpeed ?? 1.0,
-      cursorSmoothing: settings.virtualMouseSmoothing ?? 0.5,
-      scrollSpeed: settings.virtualMouseScrollSpeed ?? 5.0
-    };
-    nativePort.postMessage({ settings: lastVirtualMouseSettings });
+  const config = {
+    cursorSpeed: settings.virtualMouseSpeed ?? 1,
+    cursorSmoothing: settings.virtualMouseSmoothing ?? 0.5,
+    scrollSpeed: settings.virtualMouseScrollSpeed ?? 5,
+  };
+  const signature = JSON.stringify(config);
+  if (signature !== lastVirtualMouseSettings) {
+    nativePort.postMessage({ settings: config });
+    lastVirtualMouseSettings = signature;
   }
 }
 
@@ -143,6 +161,7 @@ async function closeOffscreenDocument() {
 // Voice Tab Management
 // ---------------------------------------------------------------------------
 
+let voiceFocus;
 const VOICE_TAB_URL = chrome.runtime.getURL('src/voice/voice.html');
 
 /**
@@ -157,11 +176,14 @@ async function ensureVoiceTab() {
   }
   
   log.info('Creating pinned voice tab...');
-  await chrome.tabs.create({
+  const [previous] = await chrome.tabs.query({active:true, currentWindow:true});
+  const voice = await chrome.tabs.create({
     url: VOICE_TAB_URL,
     active: true, // Must be true initially so SpeechRecognition doesn't abort
     pinned: true,
   });
+  // Return focus after speech starts, unless the user has already switched tabs.
+  voiceFocus = { voice:voice.id, previous:previous?.id };
 }
 
 /**
@@ -179,6 +201,12 @@ async function closeVoiceTab() {
 // ---------------------------------------------------------------------------
 // Message router
 // ---------------------------------------------------------------------------
+
+// Serialize lifecycle transitions so a late startup cannot undo a stop.
+let controls = Promise.resolve();
+function queueControl(task, name) {
+  controls = controls.then(() => safeAsync(task, name));
+}
 
 /**
  * Central message handler. Validates all incoming messages,
@@ -203,15 +231,15 @@ function handleMessage(message, sender, sendResponse) {
     // Session control
     // ------------------------------------------------------------------
     case MessageType.TOGGLE_ACTIVE:
-      safeAsync(() => handleToggleActive(message.payload, sendResponse), 'handleToggleActive');
+      queueControl(() => handleToggleActive(message.payload, sendResponse), 'handleToggleActive');
       return true; // async response
 
     case MessageType.TOGGLE_GESTURE:
-      safeAsync(() => handleToggleGesture(message.payload, sendResponse), 'handleToggleGesture');
+      queueControl(() => handleToggleGesture(message.payload, sendResponse), 'handleToggleGesture');
       return true;
 
     case MessageType.TOGGLE_VOICE:
-      safeAsync(() => handleToggleVoice(message.payload, sendResponse), 'handleToggleVoice');
+      queueControl(() => handleToggleVoice(message.payload, sendResponse), 'handleToggleVoice');
       return true;
 
     case MessageType.GET_STATUS:
@@ -222,11 +250,15 @@ function handleMessage(message, sender, sendResponse) {
     // Offscreen document events
     // ------------------------------------------------------------------
     case MessageType.OFFSCREEN_READY:
-      safeAsync(() => handleOffscreenReady(), 'handleOffscreenReady');
+      queueControl(() => handleOffscreenReady(), 'handleOffscreenReady');
+      return false;
+
+    case MessageType.SENSOR_STATE:
+      queueControl(() => handleSensorState(message.payload), 'sensorState');
       return false;
 
     case MessageType.OFFSCREEN_ERROR:
-      safeAsync(() => handleOffscreenError(message.payload), 'handleOffscreenError');
+      queueControl(() => handleOffscreenError(message.payload), 'handleOffscreenError');
       return false;
 
     // ------------------------------------------------------------------
@@ -257,8 +289,15 @@ function handleMessage(message, sender, sendResponse) {
       return true;
 
     case MessageType.SETTINGS_CHANGED:
-      safeAsync(() => handleSettingsChanged(message.payload), 'handleSettingsChanged');
-      return false;
+      queueControl(async () => {
+        try {
+          await handleSettingsChanged(message.payload);
+          sendResponse({ success: true });
+        } catch (error) {
+          sendResponse({ success: false, error: error.message });
+        }
+      }, 'handleSettingsChanged');
+      return true;
 
     default:
       log.warn(`Unhandled message type: ${message.type}`);
@@ -267,6 +306,13 @@ function handleMessage(message, sender, sendResponse) {
 }
 
 onMessage(handleMessage);
+chrome.commands?.onCommand.addListener(command => {
+  if (command !== 'toggle-voice') return;
+  queueControl(async () => {
+    if (!(await getSession()).isActive) return;
+    await handleSettingsChanged({key:'enableVoice',value:!(await getSettings()).enableVoice});
+  }, 'keyboard:voice');
+});
 
 
 
@@ -286,12 +332,13 @@ async function handleToggleActive({ active }, sendResponse) {
   if (active) {
     await safeAsync(() => ensureOffscreenDocument(), 'handleToggleActive:ensureOffscreen');
     const settings = await getSettings();
-    if (settings.enableVoice) {
-      await safeAsync(() => ensureVoiceTab(), 'handleToggleActive:ensureVoiceTab');
-    }
+    ensureNativePort(settings);
+    if (settings.enableVoice) await syncVoice(true);
   } else {
     await safeAsync(() => closeOffscreenDocument(), 'handleToggleActive:closeOffscreen');
-    await safeAsync(() => closeVoiceTab(), 'handleToggleActive:closeVoiceTab');
+    await syncVoice(false);
+    await updateSession('cameraError', null);
+    ensureNativePort({ enableVirtualMouse: false });
     await updateSession('cameraActive', false);
     await updateSession('micActive', false);
     await updateSession('offscreenReady', false);
@@ -310,39 +357,48 @@ async function handleToggleActive({ active }, sendResponse) {
  * @param {function} sendResponse
  */
 async function handleToggleGesture({ enabled }, sendResponse) {
-  const settings = await getSettings();
-  settings.enableGesture = enabled;
-  await saveSettings(settings);
-  log.info(`Gesture recognition ${enabled ? 'enabled' : 'disabled'}`);
+  await handleSettingsChanged({ key: 'enableGesture', value: enabled });
   sendResponse({ success: true });
 }
 
-/**
- * Toggles voice recognition independently of gestures.
- * @param {{ enabled: boolean }} payload
- * @param {function} sendResponse
- */
 async function handleToggleVoice({ enabled }, sendResponse) {
-  const settings = await getSettings();
-  settings.enableVoice = enabled;
-  await saveSettings(settings);
-  log.info(`Voice recognition ${enabled ? 'enabled' : 'disabled'}`);
-  
-  const session = await getSession();
-  if (session.isActive) {
-    if (enabled) {
-      await ensureVoiceTab();
-      await updateSession('micActive', true);
-      await broadcastToExtensionContexts(MessageType.START_SPEECH, null);
-    } else {
-      await updateSession('micActive', false);
-      await broadcastToExtensionContexts(MessageType.STOP_SPEECH, null);
-      await closeVoiceTab();
-    }
-    await broadcastStatusUpdate();
-  }
-  
+  await handleSettingsChanged({ key: 'enableVoice', value: enabled });
   sendResponse({ success: true });
+}
+
+async function syncVoice(enabled) {
+  await updateSession('micError', null);
+  await updateSession('micActive', false);
+  await updateSession('micState', enabled ? 'STARTING' : 'IDLE');
+  if (enabled) {
+    await ensureVoiceTab();
+    await broadcastToExtensionContexts(MessageType.START_SPEECH, null);
+  } else {
+    await broadcastToExtensionContexts(MessageType.STOP_SPEECH, null);
+    await closeVoiceTab();
+  }
+}
+
+async function handleSensorState(payload) {
+  const session = await getSession();
+  if (!session.isActive) return;
+  const settings = await getSettings();
+  if (payload.sensor === 'speech' && settings.enableVoice) {
+    await updateSession('micState', payload.state);
+    await updateSession('micActive', payload.state === 'ACTIVE');
+    if (payload.state === 'ACTIVE') {
+      await updateSession('micError', null);
+      const focus = voiceFocus;
+      voiceFocus = null;
+      if (focus?.previous && (await chrome.tabs.get(focus.voice).catch(()=>null))?.active) {
+        await chrome.tabs.update(focus.previous,{active:true}).catch(()=>{});
+      }
+    }
+  } else if (payload.sensor === 'camera' && (settings.enableGesture || settings.enableVirtualMouse)) {
+    await updateSession('cameraActive', payload.active);
+    await updateSession('cameraError', null);
+  } else return;
+  await broadcastStatusUpdate();
 }
 
 /**
@@ -352,7 +408,7 @@ async function handleToggleVoice({ enabled }, sendResponse) {
 async function handleGetStatus(sendResponse) {
   const session  = await getSession();
   const settings = await getSettings();
-  sendResponse({ session, settings });
+  sendResponse({ session: { ...session, mouseStatus }, settings });
 }
 
 /**
@@ -373,14 +429,7 @@ async function handleOffscreenReady() {
   }
 
   if (settings.enableGesture || settings.enableVirtualMouse) {
-    await updateSession('cameraActive', true);
     await broadcastToExtensionContexts(MessageType.START_CAMERA, null);
-  }
-
-  if (settings.enableVoice) {
-    await ensureVoiceTab();
-    await updateSession('micActive', true);
-    await broadcastToExtensionContexts(MessageType.START_SPEECH, null);
   }
 
   await broadcastStatusUpdate();
@@ -398,6 +447,10 @@ async function handleOffscreenReady() {
 async function handleOffscreenError({ error, context }) {
   // Convert DOMException or Error objects to strings before storing,
   // as chrome.storage cannot serialize Error objects.
+  if (!(await getSession()).isActive) return;
+  const settings = await getSettings();
+  if (context === 'speech' && !settings.enableVoice) return;
+  if (context === 'camera' && !settings.enableGesture && !settings.enableVirtualMouse) return;
   const errorMessage = error?.message || String(error);
   log.error(`Offscreen error [${context ?? 'global'}]:`, errorMessage);
 
@@ -424,12 +477,24 @@ async function handleOffscreenError({ error, context }) {
  *
  * @param {{ label: string, confidence: number, hand: string, timestamp: number }} payload
  */
+async function acknowledge(settings) {
+  if (!settings.feedbackAudio && !settings.voiceFeedback) return;
+  // Start the cue before routing. A missing audio context must never block an action.
+  await Promise.race([
+    chrome.runtime.sendMessage({
+      type: MessageType.PLAY_BEEP, source: ComponentId.SERVICE_WORKER,
+      timestamp: Date.now(), payload: { beep: settings.feedbackAudio, speak: settings.voiceFeedback }
+    }).catch(()=>{}),
+    new Promise(resolve => setTimeout(resolve, 250))
+  ]);
+}
+
 async function handleGestureConfirmed(payload) {
   const { label, confidence, hand } = payload;
   
   const settings = await getSettings();
 
-  if (!settings.enableGesture) {
+  if (!(await getSession()).isActive || !settings.enableGesture || settings.enableVirtualMouse) {
     log.debug(`Gesture ${label} ignored — gestures disabled in settings`);
     return;
   }
@@ -445,12 +510,15 @@ async function handleGestureConfirmed(payload) {
 
   await updateSession('lastGesture', label);
   await updateSession('lastGestureTs', Date.now());
+  await broadcastStatusUpdate();
 
   const commandId = settings.gestureBindings[label];
 
   if (!commandId || commandId === CommandId.NONE) return;
 
   log.info(`Gesture: ${label} (${(confidence * 100).toFixed(0)}%) — ${hand} hand`);
+  await acknowledge(settings);
+  if (!(await getSession()).isActive) return;
   await safeAsync(() => executeCommand(commandId), `handleGestureConfirmed:${commandId}`);
 
   // Show HUD toast in active tab
@@ -477,10 +545,11 @@ async function handleHandTracking(payload) {
   const { label, y, landmarks, mlCategory, mlScore } = payload;
   const settings = await getSettings();
   
+  if (!(await getSession()).isActive) return;
   // 1. Virtual Mouse Routing
   if (settings.enableVirtualMouse) {
     ensureNativePort(settings);
-    if (nativePort && landmarks) {
+    if (nativePort && Array.isArray(landmarks)) {
       nativePort.postMessage({
         landmarks,
         mlCategory,
@@ -488,6 +557,7 @@ async function handleHandTracking(payload) {
       });
     }
   }
+  if (!settings.enableGesture || settings.enableVirtualMouse) return;
   // 2. Original DRAG_SCROLL Routing
   const commandId = settings.gestureBindings[label];
 
@@ -530,15 +600,20 @@ async function handleHandTracking(payload) {
  * Translates transcript to CommandId via settings, executes it, and shows HUD.* @param {{ command: string, transcript: string, confidence: number, text?: string }} payload
  */
 async function handleVoiceCommand(payload) {
+  if (!(await getSession()).isActive || !(await getSettings()).enableVoice) return;
   const { command, transcript, confidence, text } = payload;
-  log.info(`Voice: "${transcript}" → ${command} (${(confidence * 100).toFixed(0)}%)`);
+  log.info(`Voice: ${command} (${(confidence * 100).toFixed(0)}%)`);
 
   await updateSession('lastVoiceCmd', command);
+  await updateSession('lastVoiceTs', Date.now());
+  await broadcastStatusUpdate();
 
   if (!command || command === 'NONE') return;
 
   log.info(`→ Executing command: ${command}`);
 
+  await acknowledge(await getSettings());
+  if (!(await getSession()).isActive || !(await getSettings()).enableVoice) return;
   if (command === 'TYPE_TEXT') {
     // Route text typing directly to the active tab
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -550,18 +625,19 @@ async function handleVoiceCommand(payload) {
       }).catch(() => {});
     }
     // We don't execute a built-in SW command for this, we just forward it.
+  } else if (command === CommandId.SYSTEM_VOICE_OFF) {
+    await handleSettingsChanged({ key:'enableVoice', value:false });
+  } else if (command === CommandId.SYSTEM_VOICE_ON) {
+    // Already listening. The pre-action cue confirms the current state.
   } else if (command === CommandId.SYSTEM_GESTURES_ON) {
+    if ((await getSettings()).enableVirtualMouse) await handleSettingsChanged({key:'enableVirtualMouse',value:false});
     await handleSettingsChanged({ key: 'enableGesture', value: true });
-    payload.customTTS = 'Gesture tracking activated.';
   } else if (command === CommandId.SYSTEM_GESTURES_OFF) {
     await handleSettingsChanged({ key: 'enableGesture', value: false });
-    payload.customTTS = 'Gesture tracking deactivated.';
   } else if (command === CommandId.SYSTEM_MOUSE_ON) {
     await handleSettingsChanged({ key: 'enableVirtualMouse', value: true });
-    payload.customTTS = 'Virtual mouse enabled.';
   } else if (command === CommandId.SYSTEM_MOUSE_OFF) {
     await handleSettingsChanged({ key: 'enableVirtualMouse', value: false });
-    payload.customTTS = 'Virtual mouse disabled.';
   } else {
     // Standard SW-executed commands
     await safeAsync(() => executeCommand(command), `handleVoiceCommand:${command}`);
@@ -569,7 +645,7 @@ async function handleVoiceCommand(payload) {
 
   // Show HUD toast in active tab
   await safeAsync(
-    () => sendHUDNotification({ label: transcript, commandId: command, hand: 'voice', confidence, source: 'voice', customTTS: payload.customTTS }),
+    () => sendHUDNotification({ label: command === 'TYPE_TEXT' ? 'Dictation' : transcript, commandId: command, hand: 'voice', confidence, source: 'voice' }),
     'handleVoiceCommand:sendHUD'
   );
 }
@@ -590,34 +666,6 @@ async function sendHUDNotification(payload) {
   // Retrieve HUD preferences from settings
   const settings     = await getSettings();
   const hudEnabled   = settings.feedbackHUD !== false; // default enabled
-  const audioEnabled = settings.feedbackAudio === true; // default disabled
-  const voiceFeedbackEnabled = settings.voiceFeedback === true;
-
-  if (voiceFeedbackEnabled) {
-    let msg = payload.customTTS || '';
-    if (!msg) {
-      if (payload.source === 'voice' || payload.hand === 'voice') {
-        msg = `Executing ${payload.commandId.replace('_', ' ').toLowerCase()}`;
-      } else {
-        msg = `Gesture recognized. ${payload.commandId.replace('_', ' ').toLowerCase()}`;
-      }
-    }
-    chrome.runtime.sendMessage({
-      type: MessageType.PLAY_TTS,
-      payload: { text: msg },
-      source: ComponentId.SERVICE_WORKER,
-      timestamp: Date.now()
-    }).catch(() => {});
-  }
-
-  if (audioEnabled) {
-    chrome.runtime.sendMessage({
-      type: MessageType.PLAY_BEEP,
-      source: ComponentId.SERVICE_WORKER,
-      timestamp: Date.now()
-    }).catch(() => {});
-  }
-
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab?.id) return;
 
@@ -635,7 +683,7 @@ async function sendHUDNotification(payload) {
 
   await chrome.tabs.sendMessage(tab.id, {
     type: 'SHOW_HUD',
-    payload: { ...payload, hudEnabled },
+    payload: { ...payload, hudEnabled, theme: settings.theme },
     source: 'SERVICE_WORKER',
     timestamp: Date.now(),
   }).catch(() => {});
@@ -817,43 +865,25 @@ async function handleGetSettings(sendResponse) {
  * @param {{ key: string, value: unknown }} payload
  */
 async function handleSettingsChanged({ key, value }) {
-  if (key === '__RESET__') {
-    await safeAsync(() => resetSettings(), 'handleSettingsChanged:reset');
-    log.info('Settings reset to defaults');
-    
-    // Update native port with reset settings
-    const settings = await getSettings();
-    ensureNativePort(settings);
-    return;
-  }
-  await safeAsync(() => updateSetting(key, value), `handleSettingsChanged:${key}`);
-  log.info(`Setting updated: ${key}`);
+  const reset = key === '__RESET__';
+  if (reset) await resetSettings();
+  else await updateSetting(key, value);
 
-  // Re-eval native port if virtual mouse settings changed
-  if (key.startsWith('virtualMouse') || key === 'enableVirtualMouse') {
-    const settings = await getSettings();
-    ensureNativePort(settings);
-  }
-
-  // Re-eval camera pipeline if toggles changed
-  if (key === 'enableGesture' || key === 'enableVirtualMouse') {
-    const settings = await getSettings();
-    const session = await getSession();
-    if (session.isActive && session.offscreenReady) {
-      if (settings.enableGesture || settings.enableVirtualMouse) {
-        if (!session.cameraActive) {
-          await updateSession('cameraActive', true);
-          await broadcastToExtensionContexts(MessageType.START_CAMERA, null);
-        }
-      } else {
-        if (session.cameraActive) {
-          await updateSession('cameraActive', false);
-          await broadcastToExtensionContexts(MessageType.STOP_CAMERA, null);
-        }
-      }
-      await broadcastStatusUpdate();
+  const settings = await getSettings();
+  const session = await getSession();
+  if (session.isActive) {
+    if (reset || key === 'enableVoice') await syncVoice(settings.enableVoice);
+    if (reset || key.startsWith('virtualMouse') || key === 'enableVirtualMouse') {
+      ensureNativePort(settings);
+    }
+    if (session.offscreenReady && (reset || key === 'enableGesture' || key === 'enableVirtualMouse')) {
+      const enabled = settings.enableGesture || settings.enableVirtualMouse;
+      await updateSession('cameraError', null);
+      if (!enabled) await updateSession('cameraActive', false);
+      await broadcastToExtensionContexts(enabled ? MessageType.START_CAMERA : MessageType.STOP_CAMERA, null);
     }
   }
+  await broadcastStatusUpdate();
 }
 
 // ---------------------------------------------------------------------------
@@ -894,7 +924,7 @@ async function broadcastToExtensionContexts(type, payload) {
 async function broadcastStatusUpdate() {
   const session  = await getSession();
   const settings = await getSettings();
-  await broadcastToExtensionContexts(MessageType.STATUS_UPDATE, { session, settings });
+  await broadcastToExtensionContexts(MessageType.STATUS_UPDATE, { session: { ...session, mouseStatus }, settings });
 }
 
 // ---------------------------------------------------------------------------

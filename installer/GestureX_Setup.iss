@@ -2,7 +2,8 @@
 AppName=GestureX
 AppVersion=1.0.0
 AppPublisher=Gesture X Team
-DefaultDirName={autopf}\GestureX
+PrivilegesRequired=lowest
+DefaultDirName={localappdata}\GestureX
 DefaultGroupName=GestureX
 OutputBaseFilename=GestureX_Setup
 Compression=lzma
@@ -26,6 +27,9 @@ Source: "..\README.md"; DestDir: "{app}\extension"; Flags: ignoreversion
 ; Run the registration batch script silently after copying files
 Filename: "{app}\register_host.bat"; Flags: runhidden
 
+[UninstallDelete]
+Type: files; Name: "{app}\airmouse.json"
+
 [UninstallRun]
 ; Clean up the registry key upon uninstallation
-Filename: "reg.exe"; Parameters: "delete ""HKCU\Software\Google\Chrome\NativeMessagingHosts\com.gesturex.mouse"" /f"; Flags: runhidden
+Filename: "reg.exe"; Parameters: "delete ""HKCU\Software\Google\Chrome\NativeMessagingHosts\com.gesturex.airmouse"" /f"; Flags: runhidden

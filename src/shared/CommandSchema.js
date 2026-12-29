@@ -38,6 +38,9 @@ const is = {
  * @type {Record<string, function(unknown): boolean>}
  */
 const PAYLOAD_VALIDATORS = {
+  [MessageType.SENSOR_STATE]: (p) => is.object(p) &&
+    ((p.sensor === 'camera' && typeof p.active === 'boolean') ||
+     (p.sensor === 'speech' && ['ACTIVE', 'STARTING', 'STOPPING', 'RESTARTING', 'IDLE', 'ERROR'].includes(p.state))),
   [MessageType.GESTURE_CONFIRMED]: (p) =>
     is.object(p) &&
     VALID_GESTURE_LABELS.has(p.label) &&

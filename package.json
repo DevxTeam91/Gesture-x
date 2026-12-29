@@ -1,7 +1,7 @@
 {
   "name": "gesture-x",
   "version": "1.0.0",
-  "description": "Gesture X — Hands-free browser control via MediaPipe and Web Speech API",
+  "description": "Gesture X â€” Hands-free browser control via MediaPipe and Web Speech API",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,13 @@
     "postinstall": "node scripts/copy-mediapipe.cjs",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js tests/unit",
     "test:e2e": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testMatch=\"**/tests/e2e/**/*.test.js\"",
-    "test:all": "npm run test && npm run test:e2e",
+    "test:controls": "node tests/e2e/controls.mjs",
+    "test:mouse": "python -B tests/air_mouse_qa.py && node tests/e2e/air-mouse.mjs",
+    "test:lab": "node tests/e2e/lab.mjs",
+    "test:gestures": "node tests/e2e/gestures.mjs",
+    "test:scene": "node tests/e2e/scene.mjs",
+    "test:repeat": "node tests/e2e/gestures.mjs --repeat && python -B tests/repeat-mouse.py",
+    "test:all": "npm run test && npm run test:e2e && npm run test:controls && npm run test:gestures",
     "package": "node scripts/package.cjs"
   },
   "dependencies": {

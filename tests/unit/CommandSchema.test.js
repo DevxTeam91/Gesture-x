@@ -29,7 +29,7 @@ describe('CommandSchema', () => {
         source: ComponentId.OFFSCREEN,
         timestamp: Date.now(),
         payload: {
-          label: GestureLabel.SWIPE_LEFT,
+          label: GestureLabel.POINT_LEFT,
           confidence: 0.9,
           timestamp: Date.now(),
           hand: 'Right'

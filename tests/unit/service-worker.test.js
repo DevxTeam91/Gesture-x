@@ -69,6 +69,21 @@ describe('Service Worker', () => {
   beforeEach(() => {
     // Clear mock calls before each test so we don't pollute counts
     jest.clearAllMocks();
+    chrome.storage.session.get.mockResolvedValue({ gesture_x_session: { isActive: true } });
+    chrome.storage.local.get.mockResolvedValue({});
+  });
+
+  test.each([false, true])('blocks voice and gesture commands when power is off or controls disabled (active=%s)', async (active) => {
+    chrome.storage.session.get.mockResolvedValue({ gesture_x_session: { isActive: active } });
+    chrome.storage.local.get.mockResolvedValue({ gesture_x_settings: { enableVoice: !active, enableGesture: !active } });
+    const base = { source: 'offscreen', timestamp: Date.now() };
+    mockMessageListener({ ...base, type: MessageType.VOICE_COMMAND,
+      payload: { command: CommandId.NAV_BACK, transcript: 'back', confidence: 1 } }, {}, jest.fn());
+    mockMessageListener({ ...base, type: MessageType.GESTURE_CONFIRMED,
+      payload: { label: 'PEACE', hand: 'Right', confidence: 1, timestamp: Date.now() } }, {}, jest.fn());
+    await new Promise(resolve => setImmediate(resolve));
+    expect(chrome.tabs.goBack).not.toHaveBeenCalled();
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
   });
 
   test('registers lifecycle listeners on load', () => {

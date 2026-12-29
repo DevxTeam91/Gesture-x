@@ -27,10 +27,10 @@ const log = createLogger('Settings');
 
 /** @type {Record<string, { label: string, icon: string }>} */
 const GESTURE_META = {
-  [GestureLabel.SWIPE_LEFT]:  { label: 'Swipe Left',   icon: '←'  },
-  [GestureLabel.SWIPE_RIGHT]: { label: 'Swipe Right',  icon: '→'  },
-  [GestureLabel.SWIPE_UP]:    { label: 'Swipe Up',     icon: '↑'  },
-  [GestureLabel.SWIPE_DOWN]:  { label: 'Swipe Down',   icon: '↓'  },
+  [GestureLabel.POINT_LEFT]:  { label: 'Point Left',   icon: '←'  },
+  [GestureLabel.POINT_RIGHT]: { label: 'Point Right',  icon: '→'  },
+  [GestureLabel.POINT_UP]:    { label: 'Point Up',     icon: '↑'  },
+  [GestureLabel.POINT_DOWN]:  { label: 'Point Down',   icon: '↓'  },
   [GestureLabel.PINCH]:       { label: 'Pinch',        icon: '🤌' },
   [GestureLabel.PEACE]:       { label: 'Peace',        icon: '✌️' },
   [GestureLabel.FIST]:        { label: 'Fist',         icon: '✊' },
@@ -113,6 +113,20 @@ const VOICE_COMMAND_GROUPS = [
     ],
   },
   {
+    label: 'Hands-free controls',
+    items: [
+      { phrase: 'Turn on gesture', command: 'Enable hand shortcuts' },
+      { phrase: 'Turn off gesture', command: 'Disable hand shortcuts' },
+      { phrase: 'Turn off voice', command: 'Stop mic · Alt+Shift+V to restart' },
+      { phrase: 'Turn on voice', command: 'Check active microphone' },
+      { phrase: 'Turn on Air Mouse', command: 'Enable Air Mouse' },
+      { phrase: 'Turn off Air Mouse', command: 'Disable Air Mouse' },
+      { phrase: 'Turn on gestures', command: 'Enable gestures' },
+      { phrase: 'Turn off gestures', command: 'Disable gestures' },
+      { phrase: 'Type hello', command: 'Dictate into a text field' },
+    ],
+  },
+  {
     label: 'Window & More',
     items: [
       { phrase: 'fullscreen',          command: CommandId.WINDOW_FULLSCREEN },
@@ -130,7 +144,7 @@ const VOICE_COMMAND_GROUPS = [
 let currentSettings = null;
 
 /** @type {ReturnType<typeof setTimeout> | null} */
-let sliderSaveTimer = null;
+const sliderSaveTimers = new Map();
 
 // ---------------------------------------------------------------------------
 // Init
@@ -152,7 +166,7 @@ async function init() {
 // ---------------------------------------------------------------------------
 
 function setupNavigation() {
-  const navItems = document.querySelectorAll('.nav-item');
+  const navItems = document.querySelectorAll('.nav-item[data-section]');
   const sections = document.querySelectorAll('.settings-section');
 
   navItems.forEach((btn) => {
@@ -201,13 +215,21 @@ async function loadAndRenderSettings() {
  * Renders all settings UI elements from a settings object.
  * @param {object} settings
  */
+const lightPreference = matchMedia('(prefers-color-scheme: light)');
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme === 'light' ||
+    (theme === 'system' && lightPreference.matches) ? 'light' : 'dark';
+}
+lightPreference.addEventListener('change', () => applyTheme(currentSettings?.theme));
 function renderSettings(settings) {
+  applyTheme(settings.theme);
   // ---- Toggle checkboxes ----
   [
     ['s-gesture-toggle', 'enableGesture'],
     ['s-voice-toggle',   'enableVoice'  ],
     ['s-hud-toggle',     'feedbackHUD'  ],
     ['s-audio-toggle',   'feedbackAudio'],
+    ['s-speech-toggle', 'voiceFeedback'],
     ['s-virtual-mouse-toggle', 'enableVirtualMouse'],
   ].forEach(([id, key]) => {
     const el = /** @type {HTMLInputElement} */ (document.getElementById(id));
@@ -242,6 +264,7 @@ function renderSettings(settings) {
     /** @type {HTMLInputElement} */(input).checked = input.value === (settings.theme ?? 'dark');
     input.addEventListener('change', () => {
       if (/** @type {HTMLInputElement} */(input).checked) {
+        applyTheme(input.value);
         saveSetting('theme', input.value);
         showToast(`Theme: ${input.value}`, 'success');
       }
@@ -472,8 +495,15 @@ function setupSliderInteraction(sliderId, badgeId, formatter, ariaFormatter) {
   };
 
   slider.addEventListener('input', update);
-  // Initialize gradient on page load
-  update();
+  // setSlider initializes the UI from storage without saving HTML defaults.
+  slider.addEventListener('change', () => {
+    const key = slider.dataset.setting;
+    if (sliderSaveTimers.has(key)) {
+      clearTimeout(sliderSaveTimers.get(key));
+      sliderSaveTimers.delete(key);
+      saveSetting(key, currentSettings[key]);
+    }
+  });
 }
 
 /**
@@ -549,13 +579,12 @@ async function saveSetting(key, value) {
 function debouncedSave(key, value) {
   if (currentSettings) currentSettings[key] = value;
 
-  if (sliderSaveTimer !== null) clearTimeout(sliderSaveTimer);
-
-  sliderSaveTimer = setTimeout(async () => {
-    sliderSaveTimer = null;
+  clearTimeout(sliderSaveTimers.get(key));
+  sliderSaveTimers.set(key, setTimeout(async () => {
+    sliderSaveTimers.delete(key);
     await saveSetting(key, value);
     showToast('Settings saved', 'success');
-  }, 500);
+  }, 350));
 }
 
 // ---------------------------------------------------------------------------
@@ -571,6 +600,8 @@ function setupResetButton() {
       'Reset all Gesture X settings to factory defaults?\nThis cannot be undone.'
     );
     if (!confirmed) return;
+    sliderSaveTimers.forEach(timer => clearTimeout(timer));
+    sliderSaveTimers.clear();
 
     await safeAsync(
       () => sendToRuntime(
@@ -670,7 +701,7 @@ function showToast(message, type = '') {
 // Telemetry (Real-time Dashboard)
 // ---------------------------------------------------------------------------
 
-let telemetryFrames = 0;
+let telemetryFrames = 0, fps = 0, feedTimeout;
 let lastTelemetryTime = Date.now();
 const TELEMETRY_FPS_INTERVAL = 1000;
 
@@ -683,45 +714,30 @@ function setupTelemetryListener() {
 }
 
 function handleTelemetryUpdate(payload) {
-  // 1. Update FPS and Processing Load (Simulated load based on FPS stability)
-  telemetryFrames++;
   const now = Date.now();
+  if (now - lastTelemetryTime > 1800) {
+    lastTelemetryTime = now;
+    telemetryFrames = 0;
+    fps = 0;
+  }
+  telemetryFrames++;
   if (now - lastTelemetryTime >= TELEMETRY_FPS_INTERVAL) {
-    const fps = Math.round((telemetryFrames * 1000) / (now - lastTelemetryTime));
+    fps = Math.round(telemetryFrames * 1000 / (now - lastTelemetryTime));
     telemetryFrames = 0;
     lastTelemetryTime = now;
-    
-    const labels = document.querySelectorAll('.telemetry-label');
-    if (labels.length >= 2) {
-      // Simulate load inversely proportional to FPS, clamped between 30% and 95%
-      const simulatedLoad = Math.min(95, Math.max(30, Math.round(100 - (fps / 30) * 50)));
-      labels[0].textContent = `PROCESSING LOAD: ${simulatedLoad}%`;
-      labels[1].textContent = `FPS MONITOR: ${fps}`;
-    }
-    
-    // Update graph animation speed
-    const chart = document.querySelector('.telemetry-chart');
-    if (chart) {
-      // Small visual tweak to make graph feel alive
-      chart.style.opacity = '0.9';
-      setTimeout(() => chart.style.opacity = '1', 50);
-    }
   }
-
-  // 2. Update Wireframe Hand Status
   const statusEl = document.querySelector('.telemetry-status');
-  if (statusEl) {
-    if (payload.hasHand) {
-      statusEl.innerHTML = `HAND CR CALIBRATION: OPTIMAL<br/>SENSOR FEED: ACTIVE`;
-      statusEl.style.color = 'var(--cyan)';
-    } else {
-      statusEl.innerHTML = `HAND CR CALIBRATION: PENDING<br/>SENSOR FEED: SEARCHING...`;
-      statusEl.style.color = 'var(--orange)';
-    }
-  }
+  statusEl.textContent = (payload.hasHand ? 'Hand detected' : 'Looking for a hand') + (fps ? ' / ' + fps + ' FPS' : '');
+  statusEl.style.color = payload.hasHand ? 'var(--cyan)' : 'var(--orange)';
+  clearTimeout(feedTimeout);
+  feedTimeout = setTimeout(() => {
+    statusEl.textContent = 'Camera inactive';
+    document.querySelector('.wireframe-hand').style.visibility = 'hidden';
+  }, 1800);
 
   // 3. Update Wireframe SVG positions
   const svg = document.querySelector('.wireframe-hand');
+  if (svg) svg.style.visibility = payload.hasHand ? 'visible' : 'hidden';
   if (svg && payload.hasHand && payload.landmarks) {
     // Map normalized landmarks (0-1) to our 200x200 SVG canvas
     const getPt = (idx) => {

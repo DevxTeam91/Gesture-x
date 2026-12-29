@@ -287,13 +287,10 @@ function handleTypeText(payload) {
   if (!text) return;
 
   const activeElement = document.activeElement;
-  if (!activeElement) {
-    HUDManager.show('⚠️ No text field focused', 'voice');
-    return;
-  }
+  if (!activeElement || activeElement.readOnly || activeElement.disabled) return;
 
-  // Check if the element accepts text
-  const isInput = activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA';
+  const isInput = activeElement.tagName === 'TEXTAREA' ||
+    (activeElement.tagName === 'INPUT' && ['text', 'search', 'url', 'tel'].includes(activeElement.type));
   const isContentEditable = activeElement.isContentEditable;
 
   if (isInput) {
@@ -313,16 +310,12 @@ function handleTypeText(payload) {
     activeElement.dispatchEvent(new Event('input', { bubbles: true }));
     activeElement.dispatchEvent(new Event('change', { bubbles: true }));
     
-    HUDManager.show(`⌨️ Typed: "${text}"`, 'voice');
   } else if (isContentEditable) {
     // Basic fallback for contentEditable (e.g. some rich text editors)
     activeElement.focus();
     // Using execCommand is deprecated but it's the only reliable way to insert text 
     // at the cursor in a contentEditable while preserving history/undo in all browsers.
     document.execCommand('insertText', false, text + ' ');
-    HUDManager.show(`⌨️ Typed: "${text}"`, 'voice');
-  } else {
-    HUDManager.show('⚠️ Not a text field', 'voice');
   }
 }
 

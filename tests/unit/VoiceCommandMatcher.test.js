@@ -63,3 +63,21 @@ describe('VoiceCommandMatcher', () => {
     expect(result).toBeNull();
   });
 });
+
+describe('Command accuracy', () => {
+  const matcher = new VoiceCommandMatcher();
+  test.each(['background noise', 'closed captioning', 'what is new today', 'go back to sleep',
+    'do not close this tab', "don't open new tab", 'the next table', 'homework', 'zoom into a photo',
+    'turn off air mouse later', 'reopen tab and close tab'])('ignores "%s"', phrase => {
+    expect(matcher.match(phrase)).toBeNull();
+  });
+  test.each(matcher.getVocabulary().map(({phrase,commandId})=>[phrase,commandId]))(
+    'recognizes %s', (phrase,commandId) => {
+      expect(commandId).toBeDefined();
+      expect(matcher.match(phrase).commandId).toBe(commandId);
+      expect(matcher.match('Could you ' + phrase + ' please?').commandId).toBe(commandId);
+    });
+  test('preserves multilingual dictation and case', () => {
+    expect(matcher.match('Type Gesture X, سلام!').text).toBe('Gesture X, سلام!');
+  });
+});

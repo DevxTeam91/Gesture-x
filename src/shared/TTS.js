@@ -10,6 +10,7 @@ class TTSEngine {
     this.isReady = false;
 
     // Load voices. Browsers load voices asynchronously.
+    if (!this.synth) return;
     if (this.synth.onvoiceschanged !== undefined) {
       this.synth.onvoiceschanged = () => this._loadVoices();
     }
@@ -40,14 +41,14 @@ class TTSEngine {
    * @param {string} message - The text to speak.
    * @param {boolean} interrupt - If true, stops current speech immediately and speaks the new message.
    */
-  speak(message, interrupt = true) {
-    if (!this.synth) return;
+  speak(message, interrupt = true, onReady = null) {
+    if (!this.synth) return onReady?.();
 
     // Optional: Check local storage or state if Voice Feedback is globally enabled
     // const settings = await StorageManager.getSettings();
     // if (!settings.voiceFeedback) return;
 
-    if (interrupt && this.synth.speaking) {
+    if (interrupt) {
       this.synth.cancel(); // Clears the queue and stops current playback
     }
 
@@ -67,6 +68,19 @@ class TTSEngine {
     // Advanced queue management: window.speechSynthesis handles queuing automatically
     // if we don't call cancel() above.
     
+    if (onReady) {
+      let pending = true;
+      const done = () => {
+        if (!pending) return;
+        pending = false;
+        clearTimeout(deadline);
+        onReady();
+      };
+      const deadline = setTimeout(() => {
+        if (pending) { this.synth.cancel(); done(); }
+      }, 200);
+      utterance.onstart = utterance.onerror = done;
+    }
     this.synth.speak(utterance);
   }
 

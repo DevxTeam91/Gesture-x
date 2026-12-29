@@ -18,10 +18,10 @@
 
 /** @type {Record<string, string>} Emoji icon for each gesture label. */
 const GESTURE_ICONS = {
-  SWIPE_LEFT:  '←',
-  SWIPE_RIGHT: '→',
-  SWIPE_UP:    '↑',
-  SWIPE_DOWN:  '↓',
+  POINT_LEFT:  '←',
+  POINT_RIGHT: '→',
+  POINT_UP:    '↑',
+  POINT_DOWN:  '↓',
   PINCH:       '🤌',
   PEACE:       '✌️',
   FIST:        '✊',
@@ -56,10 +56,10 @@ const COMMAND_NAMES = {
 
 /** @type {Record<string, string>} Gesture label → human name. */
 const GESTURE_NAMES = {
-  SWIPE_LEFT:  'Swipe Left',
-  SWIPE_RIGHT: 'Swipe Right',
-  SWIPE_UP:    'Swipe Up',
-  SWIPE_DOWN:  'Swipe Down',
+  POINT_LEFT:  'Point Left',
+  POINT_RIGHT: 'Point Right',
+  POINT_UP:    'Point Up',
+  POINT_DOWN:  'Point Down',
   PINCH:       'Pinch',
   PEACE:       'Peace',
   FIST:        'Fist',
@@ -92,7 +92,7 @@ export class GestureToast {
   /**
    * @param {HTMLElement} container - Shadow DOM container to append to.
    * @param {object} payload
-   * @param {string} payload.label      - Gesture label (e.g. 'SWIPE_LEFT') or voice transcript.
+   * @param {string} payload.label      - Gesture label (e.g. 'POINT_LEFT') or voice transcript.
    * @param {string} payload.commandId  - CommandId string.
    * @param {string} [payload.hand]     - 'Left' | 'Right' | 'voice'.
    * @param {number} [payload.confidence] - 0–1.
@@ -155,6 +155,10 @@ export class GestureToast {
 
     const el = document.createElement('div');
     el.className = `toast${isVoice ? ' voice' : ''}`;
+    if (payload.theme === 'light' ||
+        (payload.theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches)) {
+      el.classList.add('light');
+    }
     el.setAttribute('role', 'status');
     el.setAttribute('aria-live', 'polite');
     el.setAttribute('aria-label', `Gesture X: ${topLabel} — ${cmdName}`);

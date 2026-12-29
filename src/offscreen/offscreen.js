@@ -21,7 +21,7 @@
 import { CameraManager, CameraState } from './camera/CameraManager.js';
 import { FrameCapture }               from './camera/FrameCapture.js';
 import { GestureEngine }              from './gesture/GestureEngine.js';
-import { onMessage, sendToRuntime }   from '../shared/MessageBus.js';
+import { onMessage, sendToRuntime, sendToRuntimeWithResponse }   from '../shared/MessageBus.js';
 import { installGlobalErrorHandlers, safeAsync, reportError } from '../shared/ErrorHandler.js';
 import { MessageType, ComponentId, StorageKey } from '../shared/constants.js';
 import { createLogger } from '../shared/Logger.js';
@@ -48,6 +48,7 @@ let frameCapture = null;
 
 /** @type {GestureEngine | null} */
 let gestureEngine = null;
+let lastSettings = null;
 
 /**
  * M3 plugin slot — GestureEngine will be set here by gesture/GestureEngine.js.
@@ -100,7 +101,7 @@ async function init() {
  * @param {import('../shared/MessageBus.js').Message} message
  * @returns {boolean}
  */
-function handleMessage(message) {
+function handleMessage(message, sender, sendResponse) {
   switch (message.type) {
     case MessageType.START_CAMERA:
       safeAsync(() => startCameraPipeline(), 'offscreen:startCamera');
@@ -115,8 +116,13 @@ function handleMessage(message) {
       break;
 
     case MessageType.PLAY_BEEP:
-      playSubtleBeep();
-      break;
+      if (message.payload?.beep) playSubtleBeep();
+      if (!message.payload?.speak) {
+        sendResponse({ok:true});
+        return false;
+      }
+      JARVIS.speak('Okay.', true, () => sendResponse({ok:true}));
+      return true;
 
     case MessageType.PLAY_TTS:
       if (message.payload?.text) {
@@ -124,9 +130,13 @@ function handleMessage(message) {
       }
       break;
 
-    case MessageType.SETTINGS_CHANGED:
-      if (gestureEngine) {
-        gestureEngine.updateSettings(message.payload);
+    case MessageType.STATUS_UPDATE:
+      if (gestureEngine && message.payload.settings) {
+        const { holdDuration, gestureCooldown, sensitivity, enableVirtualMouse } = message.payload.settings;
+        const config = { holdDuration, gestureCooldown, sensitivity, enableVirtualMouse };
+        const signature = JSON.stringify(config);
+        if (signature !== lastSettings) gestureEngine.updateSettings(config);
+        lastSettings = signature;
       }
       break;
 
@@ -165,6 +175,7 @@ async function startCameraPipeline() {
 
   try {
     await cameraManager.start();
+    await sendToRuntime(MessageType.SENSOR_STATE, { sensor: 'camera', active: true }, ComponentId.OFFSCREEN);
   } catch (err) {
     reportError(err, 'startCameraPipeline:CameraManager.start');
     await notifyError(err.message ?? 'Camera failed to start');
@@ -179,11 +190,8 @@ async function startCameraPipeline() {
     await gestureEngine.initialize();
     
     // Fetch current settings and pass them to the engine
-    sendToRuntime(MessageType.GET_SETTINGS, null, ComponentId.OFFSCREEN)
-      .then((settings) => {
-        if (settings) gestureEngine.updateSettings(settings);
-      })
-      .catch(() => {});
+    const { settings } = await sendToRuntimeWithResponse(MessageType.GET_SETTINGS, null, ComponentId.OFFSCREEN);
+    gestureEngine.updateSettings(settings);
 
     // Register as the frame consumer plugin in the orchestrator
     registerGestureEngine(gestureEngine);
@@ -303,7 +311,7 @@ async function notifyError(errorMessage) {
   await safeAsync(
     () => sendToRuntime(
       MessageType.OFFSCREEN_ERROR,
-      { error: errorMessage },
+      { error: errorMessage, context: 'camera' },
       ComponentId.OFFSCREEN
     ),
     'offscreen:notifyError'

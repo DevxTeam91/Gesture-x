@@ -47,7 +47,7 @@ const INITIAL_RESTART_DELAY_MS = 100;
 const MAX_RESTART_DELAY_MS     = 5_000;
 const MAX_RESTART_ATTEMPTS     = 15;
 const RECOGNITION_LANG         = 'en-US';
-const MAX_ALTERNATIVES         = 5;   // try up to 5 transcripts per result
+const MAX_ALTERNATIVES         = 1;
 
 // ---------------------------------------------------------------------------
 // SpeechState enum
@@ -73,6 +73,8 @@ export class SpeechEngine {
 
   /** @type {SpeechState} */
   #state = SpeechState.IDLE;
+  #preview;
+  constructor(preview = null) { this.#preview = preview; }
 
   /** @type {VoiceCommandMatcher} */
   #matcher = new VoiceCommandMatcher();
@@ -91,6 +93,12 @@ export class SpeechEngine {
 
   /** Tracks the index of the last matched result to prevent duplicate interim triggers. */
   #lastProcessedResultIndex = -1;
+  #pending = null;
+
+  #clearPending() {
+    clearTimeout(this.#pending?.timer);
+    this.#pending = null;
+  }
 
   // Metrics
   #totalResults    = 0;
@@ -128,6 +136,7 @@ export class SpeechEngine {
    * Safe to call if already stopped.
    */
   stop() {
+    this.#clearPending();
     if (!this.#shouldBeActive) return;
 
     log.info(`SpeechEngine stopping — ${this.#totalResults} results, ${this.#matchedResults} matched`);
@@ -169,6 +178,7 @@ export class SpeechEngine {
    * does not support restarting the same instance in all browsers.
    */
   #createAndStart() {
+    this.#clearPending();
     // Clean up any previous instance
     if (this.#recognition) {
       this.#recognition.onstart  = null;
@@ -185,7 +195,7 @@ export class SpeechEngine {
 
     // Configuration
     this.#recognition.continuous       = true;
-    this.#recognition.interimResults   = true;  // Process interim results for faster response
+    this.#recognition.interimResults   = true;
     this.#recognition.lang             = RECOGNITION_LANG;
     this.#recognition.maxAlternatives  = MAX_ALTERNATIVES;
 
@@ -212,7 +222,7 @@ export class SpeechEngine {
 
   #onStart() {
     this.#setState(SpeechState.ACTIVE);
-    this.#restartAttempts = 0; // Reset on successful start
+    // Reset the retry budget only after speech or a normal silence.
     log.debug('Recognition active — listening...');
   }
 
@@ -220,6 +230,11 @@ export class SpeechEngine {
    * @param {SpeechRecognitionEvent} event
    */
   #onResult(event) {
+    if (!this.#shouldBeActive) return;
+    // Chrome can retract an interim result, append words, or finalize it.
+    const pending = this.#pending;
+    if (pending && (event.results.length !== pending.index + 1 ||
+        event.results[pending.index]?.isFinal)) this.#clearPending();
     // Reset backoff: user successfully spoke
     this.#restartDelay    = INITIAL_RESTART_DELAY_MS;
     this.#restartAttempts = 0;
@@ -229,61 +244,51 @@ export class SpeechEngine {
       if (i <= this.#lastProcessedResultIndex) continue;
 
       const result = event.results[i];
-      const isInterim = !result.isFinal;
-
-      this.#totalResults++;
-
-      // Try each alternative transcript (best → worst confidence)
-      const alternatives = Array.from({ length: result.length }, (_, k) => result[k]);
-      let   matched      = false;
-
-      for (const alternative of alternatives) {
-        const transcript = alternative.transcript?.trim();
-        if (!transcript) continue;
-
-        log.debug(`Transcript: "${transcript}" (speech confidence: ${alternative.confidence?.toFixed(2)})`);
-
-        const match = this.#matcher.match(transcript);
-        if (match) {
-          // Combine speech API confidence with matcher confidence.
-          // Interim results often have wildly inaccurate/low confidence scores,
-          // so we enforce a baseline apiConfidence of 0.8 for them.
-          const apiConfidence = isInterim 
-            ? Math.max(0.8, alternative.confidence || 0) 
-            : (alternative.confidence || 0.8);
-
-          const combinedConfidence = Math.min(
-            1,
-            apiConfidence * 0.4 + match.confidence * 0.6
-          );
-
-          // Stricter confidence threshold for interim results to avoid false positives
-          if (isInterim && combinedConfidence < 0.80) {
-            continue;
-          }
-
-          this.#matchedResults++;
-          matched = true;
-          this.#lastProcessedResultIndex = i;
-
-          this.#dispatchVoiceCommand({
-            commandId:  match.commandId,
-            transcript: match.transcript,
-            phrase:     match.phrase,
-            matchType:  match.matchType,
-            confidence: combinedConfidence,
-            text:       match.text,
-          });
-          
-          break; // Use the first matching alternative
+      if (!result.isFinal) {
+        // Only complete, stable navigation phrases. Chrome sometimes omits
+        // interim confidence. Never speculate on close, dictation or toggles.
+        const best = result[0];
+        const phrase = best?.transcript?.trim().toLowerCase()
+          .replace(/\s+/g, ' ').replace(/[.!?]+$/, '');
+        const confidence = best?.confidence || 0;
+        const complete = /^(go back|reload page|open (?:a )?new tab)$/.test(phrase);
+        const eligible = complete && i === event.results.length - 1 &&
+          (!event.results[i-1] || event.results[i-1].isFinal) &&
+          (!confidence || confidence >= 0.8);
+        this.#preview?.transcript(best?.transcript || '', true, eligible);
+        if (!eligible) {
+          this.#clearPending();
+          continue;
         }
+        // Repeated snapshots of the same words must not reset the stability timer.
+        if (this.#pending?.index === i && this.#pending.phrase === phrase) continue;
+        this.#clearPending();
+        const match = this.#matcher.match(phrase);
+        if (!match) continue;
+        const delay = confidence >= 0.8 ? 140 : 240;
+        this.#pending = { index:i, phrase, timer:setTimeout(() => {
+          this.#pending = null;
+          if (!this.#shouldBeActive || i <= this.#lastProcessedResultIndex) return;
+          this.#lastProcessedResultIndex = i;
+          this.#matchedResults++;
+          this.#dispatchVoiceCommand({ ...match, confidence, early:true });
+        }, delay) };
+        continue;
       }
-
-      if (matched) break;
-
-      if (!matched && !isInterim) {
-        log.debug(`No command matched for result #${this.#totalResults}`);
-      }
+      this.#totalResults++;
+      this.#lastProcessedResultIndex = i;
+      // Avoid using a lower-ranked interpretation to execute an unintended command.
+      const best = result[0];
+      const transcript = best?.transcript?.trim();
+      if (!transcript) continue;
+      this.#preview?.transcript(transcript);
+      const match = this.#matcher.match(transcript);
+      if (!match) continue;
+      const confidence = best.confidence > 0 ? best.confidence : 0.8;
+      const sensitive = ['TAB_CLOSE', 'TYPE_TEXT', 'SYSTEM_MOUSE_ON', 'SYSTEM_VOICE_OFF', 'WINDOW_MINIMIZE'].includes(match.commandId);
+      if (confidence < (sensitive ? 0.75 : 0.55)) continue;
+      this.#matchedResults++;
+      this.#dispatchVoiceCommand({ ...match, confidence: confidence * match.confidence });
     }
   }
 
@@ -291,6 +296,7 @@ export class SpeechEngine {
    * @param {SpeechRecognitionErrorEvent} event
    */
   #onError(event) {
+    this.#clearPending();
     const { error, message } = event;
     log.warn(`Recognition error: ${error}${message ? ` — ${message}` : ''}`);
 
@@ -304,6 +310,8 @@ export class SpeechEngine {
         break;
 
       case 'no-speech':
+        this.#restartAttempts = 0;
+        this.#restartDelay = INITIAL_RESTART_DELAY_MS;
         // Normal — user didn't speak. 'end' will fire and trigger restart.
         break;
 
@@ -313,6 +321,10 @@ export class SpeechEngine {
         break;
 
       case 'network':
+        if (this.#restartAttempts >= 3) {
+          this.#handleFatalError('Speech service unavailable. Check your network or try Google Chrome, then restart the mic.');
+          break;
+        }
         // Speech API requires network for server-side recognition in some locales.
         // Schedule restart — may recover when network returns.
         log.warn('Network error in speech recognition — will retry');
@@ -333,6 +345,7 @@ export class SpeechEngine {
    * Schedules a restart if the engine should still be active.
    */
   #onEnd() {
+    this.#clearPending();
     log.debug(`Recognition ended (shouldBeActive: ${this.#shouldBeActive})`);
 
     if (!this.#shouldBeActive) {
@@ -394,6 +407,7 @@ export class SpeechEngine {
     this.#shouldBeActive = false;
     this.#setState(SpeechState.ERROR);
 
+    if (this.#preview) return this.#preview.error(errorMessage);
     sendToRuntime(
       MessageType.OFFSCREEN_ERROR,
       { error: errorMessage, context: 'speech' },
@@ -408,7 +422,8 @@ export class SpeechEngine {
    * @param {{ commandId: string, transcript: string, phrase: string, matchType: string, confidence: number }} cmd
    */
   #dispatchVoiceCommand(cmd) {
-    log.info(`Voice command: "${cmd.transcript}" → ${cmd.commandId} (${(cmd.confidence * 100).toFixed(0)}%)`);
+    if (this.#preview) return this.#preview.confirm(cmd);
+    log.info(`Voice command: ${cmd.commandId} (${(cmd.confidence * 100).toFixed(0)}%)`);
 
     sendToRuntime(
       MessageType.VOICE_COMMAND,
@@ -438,6 +453,8 @@ export class SpeechEngine {
     if (this.#state === newState) return;
     log.debug(`SpeechState: ${this.#state} → ${newState}`);
     this.#state = newState;
+    if (this.#preview) return this.#preview.state(newState);
+    sendToRuntime(MessageType.SENSOR_STATE, { sensor: 'speech', state: newState }, ComponentId.OFFSCREEN);
   }
 
   /**

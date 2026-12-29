@@ -7,16 +7,12 @@ Gesture X is committed to protecting your privacy. This Privacy Policy explains 
 ## Data Collection and Processing
 
 - **Camera and Microphone Access**: Gesture X requires access to your device's camera and microphone to recognize hand gestures and voice commands.
-- **Local Processing Only**: ALL processing of video and audio streams occurs **locally on your device**. No images, video, audio, or transcriptions are ever sent to our servers or any third-party servers.
-- **No Data Collection**: We do not collect, store, or transmit any personally identifiable information, browsing history, or usage analytics.
+- **Hand tracking**: MediaPipe processes camera frames on your device. Virtual Mouse sends hand landmarks to the local native helper.
+- **Voice commands**: Gesture X uses the browser's Web Speech API. The browser may transmit audio to a remote recognition service. Disable Voice Commands before powering on to avoid starting speech recognition.
 
 ## Data Retention
 
-Since all processing is done locally and ephemerally in memory, no sensitive sensor data is retained after the extension is closed or disabled.
-
-## Third-Party Services
-
-Gesture X uses Google's MediaPipe (packaged locally via WebAssembly) for gesture recognition and the browser's built-in Web Speech API for voice recognition. 
+Gesture X stores preferences locally and recent command identifiers in browser session storage. It does not save raw audio or video recordings. Any remote speech processing is subject to the browser provider's data handling policies.
 
 ## Changes to this Policy
 

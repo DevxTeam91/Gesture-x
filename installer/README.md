@@ -20,6 +20,13 @@ This folder contains the scripts needed to build a single-click installer for Ge
 ## Step 3: Install
 1. Distribute `GestureX_Setup.exe` to your users.
 2. When they run the installer, it will copy the files and automatically configure the Windows Registry so Chrome can communicate with the Python backend.
-3. The user will still need to manually load the Chrome Extension by navigating to `chrome://extensions`, enabling "Developer mode", and clicking "Load unpacked" to select the installed `extension` folder located in their `Program Files/GestureX` directory.
+3. The user will still need to manually load the Chrome Extension by navigating to `chrome://extensions`, enabling "Developer mode", and clicking "Load unpacked" to select the installed `extension` folder located in their `%LOCALAPPDATA%/GestureX` directory.
 
-> **Note on Chrome Extension ID:** If you publish the extension to the Chrome Web Store, its ID will change. You must update `register_host.bat` to include the new Extension ID in the `allowed_origins` list so the Native Messaging host accepts connections from it.
+The installer computes the unpacked Chrome ID from the installed extension directory. For a development checkout on Windows, run the following from the repository root with PyInstaller installed.
+
+```powershell
+python -m PyInstaller --noconfirm --onefile --name GestureXHost src/python_backend/main.py
+python src/python_backend/install_host.py
+```
+
+Rebuild after Python changes. Register again after moving the checkout. To target a published extension, supply its actual 32-character ID as an argument to install_host.py. Registration is per user. Only run the helper from a trusted checkout.

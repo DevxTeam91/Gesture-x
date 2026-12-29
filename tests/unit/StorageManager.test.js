@@ -47,6 +47,16 @@ describe('StorageManager', () => {
   });
 
   describe('Settings (local storage)', () => {
+    test('migrates legacy Pinch bindings without overwriting an explicit PINCH value', async () => {
+      for (const bindings of [{ undefined: 'TAB_NEW' }, { undefined: 'NAV_BACK', PINCH: 'TAB_NEW' }]) {
+        mockLocalGet.mockResolvedValue({ [StorageKey.SETTINGS]: { gestureBindings: bindings } });
+        await initializeStorage();
+        const migrated = mockLocalSet.mock.lastCall[0][StorageKey.SETTINGS].gestureBindings;
+        expect(migrated.PINCH).toBe('TAB_NEW');
+        expect(migrated).not.toHaveProperty('undefined');
+      }
+    });
+
     test('getSettings returns defaults when storage is empty', async () => {
       mockLocalGet.mockResolvedValue({});
       const settings = await getSettings();

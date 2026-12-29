@@ -12,6 +12,13 @@
     "128": "src/assets/icons/icon128.png"
   },
 
+  "commands": {
+    "toggle-voice": {
+      "suggested_key": { "default": "Alt+Shift+V" },
+      "description": "Toggle voice commands when Gesture X is running"
+    }
+  },
+
   "action": {
     "default_popup": "src/popup/popup.html",
     "default_icon": {

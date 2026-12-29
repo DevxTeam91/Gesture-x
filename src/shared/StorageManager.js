@@ -24,6 +24,20 @@ const log = createLogger('StorageManager');
  */
 function mergeWithDefaults(defaults, stored) {
   const result = { ...defaults };
+  // Older versions saved the Pinch dropdown under the literal key "undefined".
+  if (defaults === DEFAULT_SETTINGS && stored.gestureBindings?.undefined !== undefined) {
+    const { undefined: legacyPinch, ...bindings } = stored.gestureBindings;
+    stored = { ...stored, gestureBindings: { PINCH: legacyPinch, ...bindings } };
+  }
+  if (defaults === DEFAULT_SETTINGS && stored.gestureBindings) {
+    const bindings = { ...stored.gestureBindings };
+    for (const dir of ['LEFT','RIGHT','UP','DOWN']) {
+      const old = bindings['SWIPE_'+dir];
+      if (old && old !== 'NONE') bindings['POINT_'+dir] ??= old;
+      delete bindings['SWIPE_'+dir];
+    }
+    stored = { ...stored, gestureBindings: bindings };
+  }
   for (const key of Object.keys(stored)) {
     if (key in result && typeof stored[key] === 'object' && stored[key] !== null && !Array.isArray(stored[key])) {
       result[key] = mergeWithDefaults(result[key], stored[key]);
@@ -141,6 +155,8 @@ export async function saveSession(session) {
   }
 }
 
+let sessionWrites = Promise.resolve();
+
 /**
  * Updates a single session key without overwriting the rest.
  *
@@ -149,7 +165,14 @@ export async function saveSession(session) {
  * @param {typeof DEFAULT_SESSION[K]} value
  * @returns {Promise<void>}
  */
-export async function updateSession(key, value) {
+export function updateSession(key, value) {
+  // Concurrent sensor and command events must not overwrite each other's fields.
+  const write = sessionWrites.then(() => writeSessionField(key, value));
+  sessionWrites = write.catch(() => {});
+  return write;
+}
+
+async function writeSessionField(key, value) {
   const current = await getSession();
   if (!(key in current)) {
     throw new Error(`StorageManager: Unknown session key "${key}"`);

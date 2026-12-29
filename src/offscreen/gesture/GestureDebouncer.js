@@ -55,6 +55,10 @@ export class GestureDebouncer {
   /** @type {GestureCandidate | null} Current candidate being tracked. */
   #candidate = null;
 
+  // Require a release before repeating a pose, even after cooldown expires.
+  #heldLabel = null;
+  #lastHeldMs = -Infinity;
+
   /** @type {number} performance.now() when the last cooldown started. */
   #cooldownStart = -Infinity;
 
@@ -89,7 +93,16 @@ export class GestureDebouncer {
    * @param {string} hand - 'Left' | 'Right'.
    * @param {number} now  - performance.now() timestamp.
    */
-  update(result, hand, now) {
+  update(result, hand, now, palm = null) {
+    if (this.#heldLabel) {
+      if (result?.label === this.#heldLabel) {
+        this.#lastHeldMs = now;
+        this.#resetCandidate();
+        return;
+      }
+      // Tolerate short gaps caused by a missed frame.
+      if (now - this.#lastHeldMs >= 120) this.#heldLabel = null;
+    }
     // ---- Cooldown guard: ignore all gestures during lockout ----
     if (now - this.#cooldownStart < this.#cooldownMs) {
       return;
@@ -103,6 +116,14 @@ export class GestureDebouncer {
 
     const { label, confidence } = result;
 
+    // Pinch and thumbs-up can appear briefly during hand pose transitions.
+    // Restart their hold if the palm has moved away from its initial position.
+    const guarded = label === 'PINCH' || label === 'THUMBS_UP';
+    const origin = this.#candidate?.origin;
+    if ((guarded || label.startsWith('POINT_')) && palm && origin && Math.hypot(palm.x-origin.x, palm.y-origin.y) > .045) {
+      this.#resetCandidate();
+    }
+
     // ---- Different gesture than current candidate: reset and start fresh ----
     if (this.#candidate && this.#candidate.label !== label) {
       this.#resetCandidate();
@@ -113,17 +134,12 @@ export class GestureDebouncer {
       this.#candidate = {
         label,
         confidence,
+        origin: palm,
         firstSeenMs: now,
         emaConfidence: confidence,
       };
       log.debug(`Candidate started: ${label} (${(confidence * 100).toFixed(0)}%)`);
       
-      // Dynamic swipe gestures are transient events and cannot be "held".
-      // Since velocity is already smoothed by VelocityTracker over several frames,
-      // it is safe to confirm them immediately to prevent long holdDurations from blocking them.
-      if (label.startsWith('SWIPE_')) {
-        this.#confirm(hand, now);
-      }
       return;
     }
 
@@ -133,7 +149,8 @@ export class GestureDebouncer {
 
     // ---- Hold duration check ----
     const held = now - this.#candidate.firstSeenMs;
-    if (held >= this.#holdDuration) {
+    const required = this.#holdDuration + (guarded ? 100 : 0);
+    if (held >= required) {
       this.#confirm(hand, now);
     }
   }
@@ -153,6 +170,7 @@ export class GestureDebouncer {
   /** Resets the candidate immediately (e.g., when Gesture X is deactivated). */
   reset() {
     this.#resetCandidate();
+    this.#heldLabel = null;
     this.#cooldownStart = -Infinity;
   }
 
@@ -176,6 +194,8 @@ export class GestureDebouncer {
 
     log.info(`✅ Confirmed: ${event.label} (${(event.confidence * 100).toFixed(0)}%) — ${hand} hand`);
 
+    this.#heldLabel = event.label;
+    this.#lastHeldMs = now;
     this.#cooldownStart = now;
     this.#resetCandidate();
 

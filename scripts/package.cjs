@@ -31,7 +31,10 @@ const filesToInclude = ['manifest.json', 'package.json', 'README.md', 'PRIVACY_P
 for (const dir of dirsToInclude) {
   const dirPath = path.resolve(__dirname, `../${dir}`);
   if (fs.existsSync(dirPath)) {
-    archive.directory(dirPath, dir);
+    archive.glob('**/*', {
+      cwd: dirPath,
+      ignore: ['**/__pycache__/**', '**/*.pyc'],
+    }, { prefix: dir });
   }
 }
 

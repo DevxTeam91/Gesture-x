@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gesture X | Live testing &amp; calibration</title><link rel="stylesheet" href="lab.css"><link rel="stylesheet" href="../shared/hand-scene.css">
+</head>
+<body><main>
+<header><a href="../settings/settings.html">GESTURE <b>X</b></a><span>LIVE TESTING &amp; CALIBRATION</span><button id="stop">Stop sensors</button></header>
+<div class="intro"><div><small>01 / RECOGNITION LAB</small><h1>POINT. SPEAK. <b>CONTROL.</b></h1></div>
+<div class="actions"><button id="camera">Start camera</button><button id="mic">Start mic</button></div></div>
+<p id="notice" role="status">Starting a sensor turns off normal controls. Test actions stay on this page. Speech may use online processing.</p>
+<div class="grid"><section>
+<div class="bar"><strong>Live preview</strong><span id="status">Camera off</span></div>
+<div id="coach"><small>LIVE COACH / Pose estimate</small><div id="advice"></div></div><div class="view"><img src="../assets/gesture-hand.png" alt=""><video muted playsinline></video><canvas></canvas><div id="pad" hidden><i id="target"></i><i id="cursor"></i></div></div>
+<div class="metrics"><div>Gesture<strong id="pose">—</strong></div><div>Confidence<strong id="score">—</strong></div><div>FPS<strong id="fps">—</strong></div><div>Inference<strong id="latency">—</strong></div></div>
+<div class="bar"><strong>Voice transcript</strong><span id="speech">Mic off</span></div>
+<p id="words">Start the mic and say a command.</p>
+</section>
+<section><div class="bar"><strong>Guided test</strong><span id="progress">0 / 5</span></div>
+<div class="inside"><nav><button data-mode="Gesture" class="chosen">Gesture</button><button data-mode="Voice">Voice</button><button data-mode="Mouse">Air Mouse</button></nav>
+<label id="choice">Expected action<select id="expected"></select></label>
+<div id="calibration" hidden>
+<label>Cursor speed <output id="speedVal"></output><input id="speed" type="range" min="1" max="50"></label>
+<label>Smoothing <output id="smoothVal"></output><input id="smooth" type="range" min="0" max="99"></label>
+<button id="save">Apply to Air Mouse</button>
+</div>
+<label>Attempts per round<select id="count"><option>1</option><option selected>5</option><option>10</option><option>20</option></select></label>
+<div class="prompt"><small id="phase">READY</small><h2 id="task"></h2><p id="hint"></p></div>
+<button id="run">Start round</button><p id="last" aria-live="polite">Response time starts at the Go signal.</p>
+</div></section></div>
+<section class="report"><div class="bar"><strong>02 / Session report</strong><div><button id="download" disabled>Export CSV</button> <button id="reset">Clear</button></div></div>
+<div class="metrics"><div>Passed<strong id="pass">0</strong></div><div>Failed<strong id="fail">0</strong></div><div>Accuracy<strong id="rate">—</strong></div><div>Avg. correct response<strong id="avg">—</strong></div></div>
+<div class="table"><table><thead><tr><th>Test</th><th>Expected</th><th>Observed</th><th>Confidence</th><th>Response</th><th>Result</th><th>Coach</th></tr></thead><tbody></tbody></table></div>
+<p>Results stay in this tab until cleared or closed. Export before leaving. No video, audio or dictated text is included.</p></section>
+</main><script src="lab.js" type="module"></script><script type="module" src="../shared/HandScene.js"></script>
+</body></html>

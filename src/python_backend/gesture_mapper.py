@@ -9,8 +9,8 @@ class GestureMapper:
         self.pre_pinch_threshold = 0.08
         
         self.last_gesture = None
-        self.gesture_start_time = 0
-        self.last_click_time = 0
+        self.dragging = False
+        self.last_click_time = -math.inf
         self.click_cooldown = 0.3
         
         self.last_scroll_y = None
@@ -27,11 +27,20 @@ class GestureMapper:
                          (thumb_tip['y'] - index_tip['y'])**2 + 
                          (thumb_tip['z'] - index_tip['z'])**2)
                          
-        if dist < self.pinch_threshold:
+        # A closed fist often puts the two fingertips together.
+        if ml_score >= 0.75 and ml_category == 'Closed_Fist':
+            return 'Fist'
+        if ml_score >= 0.75 and ml_category == 'Thumb_Up':
+            return 'ThumbUp'
+        width = math.dist([landmarks[5][k] for k in 'xyz'], [landmarks[17][k] for k in 'xyz'])
+        # Scale the pinch zone with distance to the camera. Hysteresis prevents
+        # a slightly shaky hold from turning into repeated clicks.
+        threshold = max(.018, min(.065, width * .25)) if width else self.pinch_threshold
+        if dist < threshold * (1.35 if self.last_gesture == 'Pinch' else 1):
             return 'Pinch'
-        elif dist < self.pre_pinch_threshold:
+        if dist < threshold * 1.8:
             return 'PrePinch'
-            
+
         # 2. Detect Three Fingers (Index, Middle, Ring extended; Thumb and Pinky curled/down)
         index_up = landmarks[8]['y'] < landmarks[6]['y']
         middle_up = landmarks[12]['y'] < landmarks[10]['y']
@@ -54,54 +63,49 @@ class GestureMapper:
                 
         return 'IndexMove'
 
+    def release(self):
+        if self.dragging:
+            self.mouse.drag_end()
+        self.dragging = False
+        self.last_scroll_y = None
+        self.last_gesture = None
+
     def execute_gesture(self, gesture, x, y):
-        # Enforce click cooldown to prevent drift after releasing a click
-        if time.time() - self.last_click_time < self.click_cooldown:
-            self.last_gesture = gesture
+        if not gesture:
+            self.release()
             return
+        now = time.time()
+        if self.dragging and gesture != 'ThreeFingers':
+            self.release()
+            # A drop is already a mouse action. Do not also click on release.
+            self.last_click_time = now
 
-        # Handle dragging state
-        if gesture == 'ThreeFingers':
-            if self.last_gesture != 'ThreeFingers':
-                self.mouse.drag_start()
-            self.mouse.move_to(x, y)
-        else:
-            if self.last_gesture == 'ThreeFingers':
-                self.mouse.drag_end()
-
-        # Pause Cursor
-        if gesture in ['OpenPalm', 'PrePinch']:
-            self.last_gesture = gesture
-            return
-
-        # Move Mouse
-        if gesture not in ['ThreeFingers', 'Peace', 'OpenPalm', 'Pinch', 'PrePinch']:
-            self.mouse.move_to(x, y)
-
-        # Handle Scroll
         if gesture == 'Peace':
-            if self.last_gesture != 'Peace':
-                self.last_scroll_y = y
-            else:
+            if self.last_scroll_y is not None:
                 dy = y - self.last_scroll_y
-                # If dy is negative, hand moved UP, scroll UP (positive amount)
-                if abs(dy) > 5:  # small deadzone for scrolling
+                if abs(dy) > 5:
                     self.mouse.scroll(-dy / 10.0 * self.scroll_speed)
                     self.last_scroll_y = y
+            else:
+                self.last_scroll_y = y
+        else:
+            self.last_scroll_y = None
 
-        # Handle Discrete Clicks (Only trigger when transitioning INTO the gesture)
-        if gesture != self.last_gesture:
-            # We want a small debounce/cooldown for clicks to avoid double triggering?
-            # Actually, simply checking gesture transition is usually enough.
-            if gesture == 'Pinch':
-                self.mouse.click('left')
-                self.last_click_time = time.time()
-            elif gesture == 'Fist':
-                self.mouse.click('right')
-                self.last_click_time = time.time()
-            elif gesture == 'ThumbUp':
-                self.mouse.click('left')
-                self.mouse.click('left')
-                self.last_click_time = time.time()
-                
+        if gesture == 'ThreeFingers':
+            if now - self.last_click_time >= self.click_cooldown:
+                if not self.dragging:
+                    self.mouse.drag_start()
+                    self.dragging = True
+                self.mouse.move_to(x, y)
+        elif gesture == 'IndexMove':
+            if now - self.last_click_time >= self.click_cooldown:
+                self.mouse.move_to(x, y)
+        elif gesture in ('Pinch', 'Fist', 'ThumbUp') and gesture != self.last_gesture:
+            if now - self.last_click_time >= self.click_cooldown:
+                if gesture != 'Pinch':
+                    self.mouse.move_to(x, y)
+                self.mouse.click('right' if gesture == 'Fist' else 'left')
+                if gesture == 'ThumbUp':
+                    self.mouse.click('left')
+                self.last_click_time = now
         self.last_gesture = gesture

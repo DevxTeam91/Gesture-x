@@ -1,45 +1,45 @@
-import os
+"""Register only the local unpacked extension, without changing older installations."""
+import hashlib
 import json
+from pathlib import Path
+import re
+import sys
 import winreg
 
-def install():
-    print("--- GestureX Virtual Mouse Host Installer ---")
-    ext_id = input("Enter your Chrome Extension ID: ").strip()
-    
-    if not ext_id:
-        print("Error: Extension ID is required.")
-        return
-        
-    dir_path = os.path.dirname(os.path.abspath(__file__))
-    
-    # 1. Create run_host.bat
-    bat_path = os.path.join(dir_path, 'run_host.bat')
-    with open(bat_path, 'w') as f:
-        f.write('@echo off\ncall python "%~dp0main.py"\n')
-        
-    # 2. Create host.json
-    host_json_path = os.path.join(dir_path, 'host.json')
-    host_config = {
-        "name": "com.gesturex.mouse",
-        "description": "GestureX Virtual Mouse Host",
-        "path": bat_path,
-        "type": "stdio",
-        "allowed_origins": [f"chrome-extension://{ext_id}/"]
-    }
-    with open(host_json_path, 'w') as f:
-        json.dump(host_config, f, indent=2)
-        
-    # 3. Add to Registry
-    key_path = r"Software\Google\Chrome\NativeMessagingHosts\com.gesturex.mouse"
-    try:
-        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path)
-        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, host_json_path)
-        winreg.CloseKey(key)
-        print("Successfully installed Native Messaging Host to Registry!")
-        print(f"Registry Key: HKCU\\{key_path}")
-        print(f"Manifest Path: {host_json_path}")
-    except Exception as e:
-        print(f"Failed to write to registry: {e}")
+HOST = 'com.gesturex.airmouse'
 
-if __name__ == "__main__":
-    install()
+
+def unpacked_ids(root):
+    # Windows Chromium hashes the UTF-16 path. CLI loaders may keep a final slash.
+    for path in (str(root), str(root) + '\\'):
+        digest = hashlib.sha256(path.encode('utf-16le')).hexdigest()[:32]
+        yield ''.join(chr(97 + int(c, 16)) for c in digest)
+
+
+def install(extension_id=None):
+    frozen = getattr(sys, 'frozen', False)
+    folder = Path(sys.executable if frozen else __file__).resolve().parent
+    root = folder / 'extension' if frozen else folder.parents[1]
+    if not (root / 'manifest.json').is_file():
+        raise ValueError('Missing Gesture X extension folder')
+    if extension_id and not re.fullmatch('[a-p]{32}', extension_id):
+        raise ValueError('Invalid Chrome extension ID')
+    ids = [extension_id] if extension_id else list(unpacked_ids(root))
+    # Local development builds and packaged installations both use the EXE.
+    executable = folder / 'GestureXHost.exe' if frozen else root / 'dist' / 'GestureXHost.exe'
+    if not executable.is_file():
+        raise FileNotFoundError('Build GestureXHost.exe before registration')
+    manifest = executable.with_name('airmouse.json')
+    manifest.write_text(json.dumps({
+        'name': HOST, 'description': 'Gesture X Air Mouse', 'type': 'stdio',
+        'path': str(executable),
+        'allowed_origins': ['chrome-extension://' + identifier + '/' for identifier in ids],
+    }, indent=2), encoding='utf-8')
+    key = r'Software\Google\Chrome\NativeMessagingHosts' + chr(92) + HOST
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as handle:
+        winreg.SetValueEx(handle, '', 0, winreg.REG_SZ, str(manifest))
+    print('Registered', manifest, ids)
+
+
+if __name__ == '__main__':
+    install(*sys.argv[1:])

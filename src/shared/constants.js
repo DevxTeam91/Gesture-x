@@ -24,6 +24,7 @@ export const ComponentId = Object.freeze({
 /** @enum {string} All valid message types in the extension. */
 export const MessageType = Object.freeze({
   // Gesture pipeline → SW
+  SENSOR_STATE: 'SENSOR_STATE',
   GESTURE_CONFIRMED:   'GESTURE_CONFIRMED',
   GESTURE_DATA:        'GESTURE_DATA',
   // Voice pipeline → SW
@@ -63,10 +64,11 @@ export const MessageType = Object.freeze({
 
 /** @enum {string} All recognizable hand gesture labels. */
 export const GestureLabel = Object.freeze({
-  SWIPE_LEFT:  'SWIPE_LEFT',
-  SWIPE_RIGHT: 'SWIPE_RIGHT',
-  SWIPE_UP:    'SWIPE_UP',
-  SWIPE_DOWN:  'SWIPE_DOWN',
+  PINCH: 'PINCH',
+  POINT_LEFT:  'POINT_LEFT',
+  POINT_RIGHT: 'POINT_RIGHT',
+  POINT_UP:    'POINT_UP',
+  POINT_DOWN:  'POINT_DOWN',
   PEACE:       'PEACE',
   FIST:        'FIST',
   OPEN_PALM:   'OPEN_PALM',
@@ -110,6 +112,8 @@ export const CommandId = Object.freeze({
   // Text
   TYPE_TEXT:          'TYPE_TEXT',
   // System Controls
+  SYSTEM_VOICE_ON: 'SYSTEM_VOICE_ON',
+  SYSTEM_VOICE_OFF: 'SYSTEM_VOICE_OFF',
   SYSTEM_GESTURES_ON:   'SYSTEM_GESTURES_ON',
   SYSTEM_GESTURES_OFF:  'SYSTEM_GESTURES_OFF',
   SYSTEM_MOUSE_ON:      'SYSTEM_MOUSE_ON',
@@ -124,10 +128,11 @@ export const CommandId = Object.freeze({
 
 /** Default mapping of gesture labels to command IDs. User-overridable. */
 export const DEFAULT_GESTURE_BINDINGS = Object.freeze({
-  [GestureLabel.SWIPE_LEFT]:  CommandId.NONE,
-  [GestureLabel.SWIPE_RIGHT]: CommandId.NONE,
-  [GestureLabel.SWIPE_UP]:    CommandId.SCROLL_UP,
-  [GestureLabel.SWIPE_DOWN]:  CommandId.SCROLL_DOWN,
+  [GestureLabel.PINCH]: CommandId.NONE,
+  [GestureLabel.POINT_LEFT]:  CommandId.NAV_BACK,
+  [GestureLabel.POINT_RIGHT]: CommandId.NAV_FORWARD,
+  [GestureLabel.POINT_UP]:    CommandId.SCROLL_UP,
+  [GestureLabel.POINT_DOWN]:  CommandId.SCROLL_DOWN,
   [GestureLabel.PEACE]:       CommandId.TAB_NEW,
   [GestureLabel.FIST]:        CommandId.DRAG_SCROLL,
   [GestureLabel.OPEN_PALM]:   CommandId.SCROLL_TOP,
@@ -164,11 +169,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export const DEFAULT_SESSION = Object.freeze({
   isActive:       false,
   cameraActive:   false,
+  micState:       'IDLE',
   micActive:      false,
   micError:       null,
   cameraError:    null,
   lastGesture:    null,
   lastGestureTs:  0,
+  lastVoiceTs:    0,
   lastVoiceCmd:   null,
   offscreenReady: false,
   swHeartbeat:    0,

@@ -172,3 +172,34 @@ export function countExtended(states) {
 export function matchesPattern(actual, pattern) {
   return pattern.every((expected, i) => expected === null || expected === actual[i]);
 }
+
+// Scale by both palm axes so rotating a hand edge-on cannot shrink the
+// contact zone to zero. Depth estimates at touching fingertips are noisy.
+export function pinchGeometry(hand) {
+  const scale = Math.max(distance3D(hand[5], hand[17]), .85 * distance3D(hand[0], hand[9]));
+  if (scale < .035) return { scale, gap: Infinity, opposed: false };
+  const tipGap = Math.hypot(hand[4].x - hand[8].x, hand[4].y - hand[8].y,
+    .55 * ((hand[4].z ?? 0) - (hand[8].z ?? 0)));
+  const gap = tipGap / scale;
+  const knuckles = distance3D(hand[3], hand[7]) / scale;
+  const opposed = knuckles > gap + .08 && distance3D(hand[8], hand[0]) >
+    .85 * distance3D(hand[5], hand[0]);
+  return { scale, gap, opposed };
+}
+
+// Use the index axis in mirrored preview coordinates, not palm velocity.
+export function pointingDirection(hand) {
+  const scale = Math.max(distance3D(hand[5],hand[17]), .85*distance3D(hand[0],hand[9]));
+  if (scale < .035 || distance3D(hand[4],hand[8]) < .36*scale) return null;
+  for (const base of [9,13,17]) {
+    if (distance3D(hand[base], hand[base+3]) > 1.45*distance3D(hand[base], hand[base+1])) return null;
+  }
+  const dx = hand[5].x - hand[8].x;
+  const dy = hand[8].y - hand[5].y;
+  const length = Math.hypot(dx,dy);
+  if (length < .65*scale || angleBetween(hand[5],hand[6],hand[8]) < 2.55) return null;
+  const alignment = Math.max(Math.abs(dx),Math.abs(dy))/length;
+  if (alignment < .87) return null;
+  const axis = Math.abs(dx)>Math.abs(dy) ? (dx>0?'RIGHT':'LEFT') : (dy>0?'DOWN':'UP');
+  return {label:'POINT_'+axis, confidence:alignment};
+}
