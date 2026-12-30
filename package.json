@@ -10,6 +10,7 @@
     "postinstall": "node scripts/copy-mediapipe.cjs",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js tests/unit",
     "test:e2e": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testMatch=\"**/tests/e2e/**/*.test.js\"",
+    "test:actions": "node tests/e2e/actions.mjs",
     "test:controls": "node tests/e2e/controls.mjs",
     "test:mouse": "python -B tests/air_mouse_qa.py && node tests/e2e/air-mouse.mjs",
     "test:lab": "node tests/e2e/lab.mjs",

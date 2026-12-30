@@ -163,6 +163,61 @@ async function closeOffscreenDocument() {
 
 let voiceFocus;
 const VOICE_TAB_URL = chrome.runtime.getURL('src/voice/voice.html');
+async function getActionTab() {
+  const [active] = await chrome.tabs.query({active:true, lastFocusedWindow:true});
+  if (active?.url !== VOICE_TAB_URL) return active;
+  // During microphone startup Chrome briefly focuses the pinned speech tab.
+  if (voiceFocus?.voice !== active.id || !voiceFocus.previous) return null;
+  const tab = await chrome.tabs.get(voiceFocus.previous).catch(() => null);
+  if (tab?.windowId !== active.windowId) return null;
+  return chrome.tabs.update(tab.id, {active:true});
+}
+
+async function requireActionTab() {
+  const tab = await getActionTab();
+  if (!tab?.id) throw new Error('Open a regular browser tab to use this command.');
+  return tab;
+}
+
+async function pageAction(tab, type, payload) {
+  if (!/^(https?:|file:)/.test(tab.url ?? '')) {
+    throw new Error('This command needs a regular web page.');
+  }
+  const send = () => chrome.tabs.sendMessage(tab.id, {type, payload}, {frameId:0});
+  let response;
+  try {
+    response = await send();
+  } catch (error) {
+    // An ambiguous failure may have already inserted text. Never replay it.
+    if (!error.message?.includes('Receiving end does not exist')) throw error;
+    try {
+      // Existing tabs may predate the extension load or reload.
+      await chrome.scripting.executeScript({
+        target:{tabId:tab.id}, files:['src/content/content_loader.js'],
+      });
+      response = await send();
+    } catch {
+      throw new Error('Gesture X cannot access this page.');
+    }
+  }
+  if (!response?.ok) throw new Error(response?.reason || 'The page did not complete the command.');
+}
+
+async function reportAction(settings, hud, action) {
+  try {
+    await action();
+  } catch (error) {
+    log.warn('Command failed', error.message);
+    await updateSession('lastActionError', error.message);
+    await broadcastStatusUpdate();
+    await acknowledge(settings, 'Could not complete the command.');
+    return;
+  }
+  await updateSession('lastActionError', null);
+  await broadcastStatusUpdate();
+  await acknowledge(settings);
+  await sendHUDNotification(hud);
+}
 
 /**
  * Ensures the voice tab is created and pinned.
@@ -269,7 +324,7 @@ function handleMessage(message, sender, sendResponse) {
       return false;
 
     case MessageType.VOICE_COMMAND:
-      safeAsync(() => handleVoiceCommand(message.payload, sender), 'handleVoiceCommand');
+      queueControl(() => handleVoiceCommand(message.payload), 'handleVoiceCommand');
       return false;
 
     case MessageType.HAND_TRACKING:
@@ -477,13 +532,13 @@ async function handleOffscreenError({ error, context }) {
  *
  * @param {{ label: string, confidence: number, hand: string, timestamp: number }} payload
  */
-async function acknowledge(settings) {
+async function acknowledge(settings, text = 'Okay.') {
   if (!settings.feedbackAudio && !settings.voiceFeedback) return;
-  // Start the cue before routing. A missing audio context must never block an action.
+  // Report the outcome after the action.
   await Promise.race([
     chrome.runtime.sendMessage({
       type: MessageType.PLAY_BEEP, source: ComponentId.SERVICE_WORKER,
-      timestamp: Date.now(), payload: { beep: settings.feedbackAudio, speak: settings.voiceFeedback }
+      timestamp: Date.now(), payload: { beep: settings.feedbackAudio, speak: settings.voiceFeedback, text }
     }).catch(()=>{}),
     new Promise(resolve => setTimeout(resolve, 250))
   ]);
@@ -517,15 +572,9 @@ async function handleGestureConfirmed(payload) {
   if (!commandId || commandId === CommandId.NONE) return;
 
   log.info(`Gesture: ${label} (${(confidence * 100).toFixed(0)}%) — ${hand} hand`);
-  await acknowledge(settings);
-  if (!(await getSession()).isActive) return;
-  await safeAsync(() => executeCommand(commandId), `handleGestureConfirmed:${commandId}`);
-
-  // Show HUD toast in active tab
-  await safeAsync(
-    () => sendHUDNotification({ label, commandId, hand, confidence, source: 'gesture' }),
-    'handleGestureConfirmed:sendHUD'
-  );
+  if (!(await getSession()).isActive || commandId === CommandId.DRAG_SCROLL) return;
+  await reportAction(settings, {label, commandId, hand, confidence, source:'gesture'},
+    () => executeCommand(commandId));
 }
 
 // ---------------------------------------------------------------------------
@@ -572,7 +621,7 @@ async function handleHandTracking(payload) {
       isDragging = false;
       dragTimeout = null;
       
-      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const tab = await getActionTab();
       if (!tab?.id) return;
       
       chrome.tabs.sendMessage(tab.id, {
@@ -583,7 +632,7 @@ async function handleHandTracking(payload) {
     }, 150);
     
     // Forward EXECUTE_DRAG to active tab
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const tab = await getActionTab();
     if (!tab?.id) return;
     
     chrome.tabs.sendMessage(tab.id, {
@@ -612,42 +661,46 @@ async function handleVoiceCommand(payload) {
 
   log.info(`→ Executing command: ${command}`);
 
-  await acknowledge(await getSettings());
-  if (!(await getSession()).isActive || !(await getSettings()).enableVoice) return;
-  if (command === 'TYPE_TEXT') {
-    // Route text typing directly to the active tab
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab?.id) {
-      chrome.tabs.sendMessage(tab.id, {
-        type: MessageType.TYPE_TEXT,
-        payload: { text },
-        source: ComponentId.SERVICE_WORKER
-      }).catch(() => {});
+  const settings = await getSettings();
+  if (!(await getSession()).isActive || !settings.enableVoice) return;
+  await reportAction(settings, {
+    label:command === 'TYPE_TEXT' ? 'Dictation' : transcript,
+    commandId:command, hand:'voice', confidence, source:'voice',
+  }, async () => {
+    switch (command) {
+      case CommandId.TYPE_TEXT:
+        await pageAction(await requireActionTab(), 'TYPE_TEXT', {text});
+        break;
+      case CommandId.SYSTEM_VOICE_OFF:
+        await handleSettingsChanged({key:'enableVoice', value:false});
+        break;
+      case CommandId.SYSTEM_VOICE_ON:
+        if (!(await getSession()).micActive) throw new Error('The microphone is not currently listening.');
+        break;
+      case CommandId.SYSTEM_GESTURES_ON:
+        if (settings.enableVirtualMouse) await handleSettingsChanged({key:'enableVirtualMouse', value:false});
+        await handleSettingsChanged({key:'enableGesture', value:true});
+        break;
+      case CommandId.SYSTEM_GESTURES_OFF:
+        await handleSettingsChanged({key:'enableGesture', value:false});
+        break;
+      case CommandId.SYSTEM_MOUSE_ON:
+        await handleSettingsChanged({key:'enableVirtualMouse', value:true});
+        for (let attempt = 0; attempt < 50 && mouseStatus === 'Connecting'; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (mouseStatus !== 'Connected') {
+          await handleSettingsChanged({key:'enableVirtualMouse', value:false});
+          throw new Error('Air Mouse helper did not connect. Run Setup_AirMouse.bat.');
+        }
+        break;
+      case CommandId.SYSTEM_MOUSE_OFF:
+        await handleSettingsChanged({key:'enableVirtualMouse', value:false});
+        break;
+      default:
+        await executeCommand(command);
     }
-    // We don't execute a built-in SW command for this, we just forward it.
-  } else if (command === CommandId.SYSTEM_VOICE_OFF) {
-    await handleSettingsChanged({ key:'enableVoice', value:false });
-  } else if (command === CommandId.SYSTEM_VOICE_ON) {
-    // Already listening. The pre-action cue confirms the current state.
-  } else if (command === CommandId.SYSTEM_GESTURES_ON) {
-    if ((await getSettings()).enableVirtualMouse) await handleSettingsChanged({key:'enableVirtualMouse',value:false});
-    await handleSettingsChanged({ key: 'enableGesture', value: true });
-  } else if (command === CommandId.SYSTEM_GESTURES_OFF) {
-    await handleSettingsChanged({ key: 'enableGesture', value: false });
-  } else if (command === CommandId.SYSTEM_MOUSE_ON) {
-    await handleSettingsChanged({ key: 'enableVirtualMouse', value: true });
-  } else if (command === CommandId.SYSTEM_MOUSE_OFF) {
-    await handleSettingsChanged({ key: 'enableVirtualMouse', value: false });
-  } else {
-    // Standard SW-executed commands
-    await safeAsync(() => executeCommand(command), `handleVoiceCommand:${command}`);
-  }
-
-  // Show HUD toast in active tab
-  await safeAsync(
-    () => sendHUDNotification({ label: command === 'TYPE_TEXT' ? 'Dictation' : transcript, commandId: command, hand: 'voice', confidence, source: 'voice' }),
-    'handleVoiceCommand:sendHUD'
-  );
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -702,31 +755,25 @@ async function sendHUDNotification(payload) {
  */
 async function executeCommand(commandId) {
 
-  // Helper: get current active tab
-  const getActiveTab = async () => {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    return tab ?? null;
-  };
-
   switch (commandId) {
     // --- Navigation ---
     case CommandId.NAV_BACK:
-      await chrome.tabs.goBack();
+      await chrome.tabs.goBack((await requireActionTab()).id);
       break;
 
     case CommandId.NAV_FORWARD:
-      await chrome.tabs.goForward();
+      await chrome.tabs.goForward((await requireActionTab()).id);
       break;
 
     case CommandId.NAV_RELOAD: {
-      const tab = await getActiveTab();
-      if (tab?.id) await chrome.tabs.reload(tab.id);
+      const tab = await requireActionTab();
+      await chrome.tabs.reload(tab.id);
       break;
     }
 
     case CommandId.NAV_HOME: {
-      const tab = await getActiveTab();
-      if (tab?.id) await chrome.tabs.update(tab.id, { url: 'chrome://newtab' });
+      const tab = await requireActionTab();
+      await chrome.tabs.update(tab.id, { url: 'chrome://newtab' });
       break;
     }
 
@@ -736,15 +783,14 @@ async function executeCommand(commandId) {
       break;
 
     case CommandId.TAB_CLOSE: {
-      const tab = await getActiveTab();
-      if (tab?.id) await chrome.tabs.remove(tab.id);
+      const tab = await requireActionTab();
+      await chrome.tabs.remove(tab.id);
       break;
     }
 
     case CommandId.TAB_NEXT: {
-      const tab = await getActiveTab();
-      if (!tab) break;
-      const allTabs = await chrome.tabs.query({ currentWindow: true });
+      const tab = await requireActionTab();
+      const allTabs = (await chrome.tabs.query({ windowId: tab.windowId })).filter(t => t.url !== VOICE_TAB_URL);
       const idx     = allTabs.findIndex((t) => t.id === tab.id);
       const next    = allTabs[(idx + 1) % allTabs.length];
       if (next?.id) await chrome.tabs.update(next.id, { active: true });
@@ -752,9 +798,8 @@ async function executeCommand(commandId) {
     }
 
     case CommandId.TAB_PREV: {
-      const tab = await getActiveTab();
-      if (!tab) break;
-      const allTabs = await chrome.tabs.query({ currentWindow: true });
+      const tab = await requireActionTab();
+      const allTabs = (await chrome.tabs.query({ windowId: tab.windowId })).filter(t => t.url !== VOICE_TAB_URL);
       const idx     = allTabs.findIndex((t) => t.id === tab.id);
       const prev    = allTabs[(idx - 1 + allTabs.length) % allTabs.length];
       if (prev?.id) await chrome.tabs.update(prev.id, { active: true });
@@ -770,76 +815,52 @@ async function executeCommand(commandId) {
     case CommandId.SCROLL_DOWN:
     case CommandId.SCROLL_TOP:
     case CommandId.SCROLL_BOTTOM: {
-      const tab = await getActiveTab();
-      if (!tab?.id) break;
-      await chrome.tabs.sendMessage(tab.id, {
-        type:      'EXECUTE_SCROLL',
-        direction: commandId,
-        source:    'SERVICE_WORKER',
-        timestamp: Date.now(),
-      }).catch(() => {
-        // Fallback: If content script is not injected (e.g. unrefreshed tab), try direct script injection
-        return chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: (dir) => {
-            if (dir === 'SCROLL_UP') window.scrollBy({ top: -420, behavior: 'smooth' });
-            else if (dir === 'SCROLL_DOWN') window.scrollBy({ top: 420, behavior: 'smooth' });
-            else if (dir === 'SCROLL_TOP') window.scrollTo({ top: 0, behavior: 'smooth' });
-            else if (dir === 'SCROLL_BOTTOM') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
-          },
-          args: [commandId]
-        }).catch(() => {
-          // If this ALSO fails, we are definitely on a restricted chrome:// page.
-          console.warn('Cannot scroll on this restricted page (e.g. chrome:// or web store).');
-        });
-      });
+      await pageAction(await requireActionTab(), 'EXECUTE_SCROLL', {direction:commandId});
       break;
     }
 
     // --- Zoom ---
     case CommandId.ZOOM_IN: {
-      const tab = await getActiveTab();
-      if (!tab?.id) break;
+      const tab = await requireActionTab();
       const current = await chrome.tabs.getZoom(tab.id);
       await chrome.tabs.setZoom(tab.id, Math.min(3, current + 0.1));
       break;
     }
 
     case CommandId.ZOOM_OUT: {
-      const tab = await getActiveTab();
-      if (!tab?.id) break;
+      const tab = await requireActionTab();
       const current = await chrome.tabs.getZoom(tab.id);
       await chrome.tabs.setZoom(tab.id, Math.max(0.25, current - 0.1));
       break;
     }
 
     case CommandId.ZOOM_RESET: {
-      const tab = await getActiveTab();
-      if (tab?.id) await chrome.tabs.setZoom(tab.id, 0);
+      const tab = await requireActionTab();
+      await chrome.tabs.setZoom(tab.id, 0);
       break;
     }
 
     // --- Window ---
     case CommandId.WINDOW_FULLSCREEN: {
-      const win = await chrome.windows.getCurrent();
+      const win = await chrome.windows.getLastFocused({windowTypes:['normal']});
       const next = win.state === 'fullscreen' ? 'normal' : 'fullscreen';
-      await chrome.windows.update(win.id, { state: next });
+      const updated = await chrome.windows.update(win.id, {state:next});
+      if (updated.state !== next) throw new Error('Fullscreen could not be changed.');
       break;
     }
 
     case CommandId.WINDOW_MINIMIZE: {
-      const win = await chrome.windows.getCurrent();
-      await chrome.windows.update(win.id, { state: 'minimized' });
+      const win = await chrome.windows.getLastFocused({windowTypes:['normal']});
+      const updated = await chrome.windows.update(win.id, {state:'minimized'});
+      if (updated.state !== 'minimized') throw new Error('Window could not be minimized.');
       break;
     }
 
     // --- Bookmarks ---
     case CommandId.BOOKMARK_ADD: {
-      const tab = await getActiveTab();
-      if (tab?.url && tab?.title) {
-        await chrome.bookmarks.create({ title: tab.title, url: tab.url });
-        log.info(`Bookmarked: ${tab.title}`);
-      }
+      const tab = await requireActionTab();
+      if (!tab.url || !/^(https?:|file:)/.test(tab.url)) throw new Error('Open a web page to bookmark it.');
+      await chrome.bookmarks.create({title:tab.title || tab.url, url:tab.url});
       break;
     }
 

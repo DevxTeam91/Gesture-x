@@ -135,7 +135,7 @@ function handleMessage(message, sender, sendResponse) {
         sendResponse({ok:true});
         return false;
       }
-      JARVIS.speak('Okay.', true, () => sendResponse({ok:true}));
+      JARVIS.speak(message.payload.text || 'Okay.', true, () => sendResponse({ok:true}));
       return true;
 
     case MessageType.PLAY_TTS:

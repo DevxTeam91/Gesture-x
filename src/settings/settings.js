@@ -118,7 +118,7 @@ const VOICE_COMMAND_GROUPS = [
       { phrase: 'Turn on gesture', command: 'Enable hand shortcuts' },
       { phrase: 'Turn off gesture', command: 'Disable hand shortcuts' },
       { phrase: 'Turn off voice', command: 'Stop mic · Alt+Shift+V to restart' },
-      { phrase: 'Turn on voice', command: 'Check active microphone' },
+      { phrase: 'Turn on voice', command: 'Confirm mic is listening · Alt+Shift+V if off' },
       { phrase: 'Turn on Air Mouse', command: 'Enable Air Mouse' },
       { phrase: 'Turn off Air Mouse', command: 'Disable Air Mouse' },
       { phrase: 'Turn on gestures', command: 'Enable gestures' },

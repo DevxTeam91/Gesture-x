@@ -30,8 +30,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     // Scroll — executed directly in page context
     // -----------------------------------------------------------------------
     case 'EXECUTE_SCROLL':
-      handleScroll(message.direction ?? message.payload?.direction);
-      sendResponse({ ok: true });
+      sendResponse(handleScroll(message.direction ?? message.payload?.direction));
       break;
 
     // -----------------------------------------------------------------------
@@ -61,8 +60,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     // Voice Dictation
     // -----------------------------------------------------------------------
     case 'TYPE_TEXT':
-      handleTypeText(message.payload);
-      sendResponse({ ok: true });
+      sendResponse(handleTypeText(message.payload));
       break;
 
     // -----------------------------------------------------------------------
@@ -124,154 +122,62 @@ function handleExecuteDrag(payload) {
   const dy = lastDragY - y;
   lastDragY = y;
 
-  const target = getBestScrollTarget();
-  const isRoot = target === document.documentElement || target === document.body;
+  const target = getBestScrollTarget(dy > 0);
+  if (!target) return;
   
   // y is normalized 0-1 (e.g. 0 is top of camera frame, 1 is bottom)
   // Scale the movement proportionally to the viewport size.
   const sensitivity = window.innerHeight * 2.0; 
   const scrollPx = dy * sensitivity;
 
-  scroller.velocity = 0; // Cancel any kinetic momentum while dragging
-
-  if (isRoot) window.scrollBy(0, scrollPx);
-  else target.scrollBy(0, scrollPx);
+  target.scrollBy({top:scrollPx, behavior:'instant'});
 }
 
 // ---------------------------------------------------------------------------
 // Scroll implementation
 // ---------------------------------------------------------------------------
 
-class KineticScroller {
-  constructor() {
-    this.velocity = 0;
-    this.isAnimating = false;
-    this.target = null;
-    this.isRoot = false;
-    this.friction = 0.92; // High friction so it glides smoothly between 200ms events
-  }
-
-  addVelocity(amount, targetElement, isRootElement) {
-    this.target = targetElement;
-    this.isRoot = isRootElement;
-    
-    // Cap maximum velocity for sanity
-    const maxV = 120;
-    this.velocity += amount;
-    if (this.velocity > maxV) this.velocity = maxV;
-    if (this.velocity < -maxV) this.velocity = -maxV;
-
-    if (!this.isAnimating) {
-      this.isAnimating = true;
-      requestAnimationFrame(() => this.tick());
-    }
-  }
-
-  tick() {
-    if (Math.abs(this.velocity) < 0.5) {
-      this.isAnimating = false;
-      this.velocity = 0;
-      return;
-    }
-
-    if (this.isRoot) {
-      window.scrollBy(0, this.velocity);
-    } else {
-      this.target.scrollBy(0, this.velocity);
-    }
-
-    this.velocity *= this.friction;
-    requestAnimationFrame(() => this.tick());
-  }
-}
-
-const scroller = new KineticScroller();
-
-/**
- * Smooth-scrolls the page in the given direction using kinetic momentum.
- * Finds the best scrollable target element on the page.
- *
- * @param {string} direction - 'SCROLL_UP' | 'SCROLL_DOWN' | 'SCROLL_TOP' | 'SCROLL_BOTTOM'.
- */
 function handleScroll(direction) {
-  const target = getBestScrollTarget();
-  const isRoot = target === document.documentElement || target === document.body;
-
-  switch (direction) {
-    case 'SCROLL_UP':
-      // A single pulse adds 40 initial velocity, decaying at 0.92 friction,
-      // traveling a total of exactly 500 pixels. Perfect for one swipe.
-      scroller.addVelocity(-40, target, isRoot);
-      break;
-
-    case 'SCROLL_DOWN':
-      scroller.addVelocity(40, target, isRoot);
-      break;
-
-    case 'SCROLL_TOP':
-      scroller.velocity = 0; // Cancel momentum
-      if (isRoot) window.scrollTo({ top: 0, behavior: 'smooth' });
-      else target.scrollTo({ top: 0, behavior: 'smooth' });
-      break;
-
-    case 'SCROLL_BOTTOM':
-      scroller.velocity = 0; // Cancel momentum
-      if (isRoot) window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
-      else target.scrollTo({ top: target.scrollHeight, behavior: 'smooth' });
-      break;
-
-    default:
-      log.warn(`Unknown scroll direction: ${direction}`);
-  }
+  const down = direction === 'SCROLL_DOWN' || direction === 'SCROLL_BOTTOM';
+  const target = getBestScrollTarget(down);
+  if (!target) return {ok:false, reason:down ? 'No more content below.' : 'No more content above.'};
+  const before = target.scrollTop;
+  const position = {
+    SCROLL_UP:before - 500,
+    SCROLL_DOWN:before + 500,
+    SCROLL_TOP:0,
+    SCROLL_BOTTOM:target.scrollHeight,
+  }[direction];
+  if (position === undefined) return {ok:false, reason:'Unknown scroll direction.'};
+  target.scrollTo({top:position, behavior:'instant'});
+  return target.scrollTop !== before ? {ok:true} : {ok:false, reason:'The page did not scroll.'};
 }
 
-/**
- * Finds the best scrollable element on the page.
- * Priority:
- *  1. Focused element if scrollable (user is in a scroll container)
- *  2. Largest scrollable element (for complex layouts with sub-scrollers)
- *  3. document.documentElement
- *  4. document.body
- *
- * @returns {Element}
- */
-function getBestScrollTarget() {
-  // 1. Focused scrollable element
-  const focused = document.activeElement;
-  if (focused && focused !== document.body && isScrollable(focused)) {
-    return focused;
+function getBestScrollTarget(down) {
+  const root = document.scrollingElement;
+  const canMove = element => {
+    if (!element?.clientHeight || element.scrollHeight <= element.clientHeight) return false;
+    if (element !== root && !/auto|scroll|overlay/.test(getComputedStyle(element).overflowY)) return false;
+    if (element !== root && !element.getClientRects().length) return false;
+    return down ? element.scrollTop < element.scrollHeight - element.clientHeight - 1 : element.scrollTop > 0;
+  };
+  for (let element = document.activeElement; element && element !== document.body; element = element.parentElement) {
+    if (element !== root && canMove(element)) return element;
   }
-
-  // 2. Most prominent scrollable element (biggest scrollHeight delta)
-  const candidates = Array.from(document.querySelectorAll('*')).filter(isScrollable);
-  if (candidates.length > 0) {
-    candidates.sort((a, b) => b.scrollHeight - a.scrollHeight);
-    return candidates[0];
+  if (canMove(root)) return root;
+  let best = null;
+  let area = 0;
+  for (const element of document.querySelectorAll('body *')) {
+    if (!canMove(element)) continue;
+    const box = element.getBoundingClientRect();
+    const width = Math.min(box.right, innerWidth) - Math.max(0, box.left);
+    const height = Math.min(box.bottom, innerHeight) - Math.max(0, box.top);
+    if (width > 0 && height > 0 && width * height > area) {
+      best = element;
+      area = width * height;
+    }
   }
-
-  // 3. Standard fallbacks
-  if (isScrollable(document.documentElement)) return document.documentElement;
-  if (isScrollable(document.body))            return document.body;
-
-  return document.documentElement;
-}
-
-/**
- * Returns true if the element has scrollable overflow content.
- * @param {Element} el
- * @returns {boolean}
- */
-function isScrollable(el) {
-  if (!el || el.scrollHeight <= el.clientHeight) return false;
-  
-  // The document element and body can scroll even with overflow: visible
-  if (el === document.documentElement || el === document.body) {
-    return true;
-  }
-
-  const style    = window.getComputedStyle(el);
-  const overflow = style.overflow + style.overflowY;
-  return /auto|scroll/.test(overflow);
+  return best;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,40 +189,29 @@ function isScrollable(el) {
  * @param {{ text: string }} payload 
  */
 function handleTypeText(payload) {
-  const { text } = payload;
-  if (!text) return;
-
-  const activeElement = document.activeElement;
-  if (!activeElement || activeElement.readOnly || activeElement.disabled) return;
-
-  const isInput = activeElement.tagName === 'TEXTAREA' ||
-    (activeElement.tagName === 'INPUT' && ['text', 'search', 'url', 'tel'].includes(activeElement.type));
-  const isContentEditable = activeElement.isContentEditable;
-
-  if (isInput) {
-    // Preserve selection (cursor position)
-    const start = activeElement.selectionStart || 0;
-    const end = activeElement.selectionEnd || 0;
-    const val = activeElement.value;
-    
-    // Insert text and add a space afterwards for natural dictation
-    const insert = text + ' ';
-    activeElement.value = val.slice(0, start) + insert + val.slice(end);
-    
-    // Move cursor after the inserted text
-    activeElement.selectionStart = activeElement.selectionEnd = start + insert.length;
-    
-    // Dispatch events for frameworks like React/Vue
-    activeElement.dispatchEvent(new Event('input', { bubbles: true }));
-    activeElement.dispatchEvent(new Event('change', { bubbles: true }));
-    
-  } else if (isContentEditable) {
-    // Basic fallback for contentEditable (e.g. some rich text editors)
-    activeElement.focus();
-    // Using execCommand is deprecated but it's the only reliable way to insert text 
-    // at the cursor in a contentEditable while preserving history/undo in all browsers.
-    document.execCommand('insertText', false, text + ' ');
+  const { text } = payload ?? {};
+  let field = document.activeElement;
+  while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+  const isInput = field?.tagName === 'TEXTAREA' ||
+    (field?.tagName === 'INPUT' && ['text','search','url','tel'].includes(field.type));
+  if (!text || field?.readOnly || field?.disabled || (!isInput && !field?.isContentEditable)) {
+    return {ok:false, reason:'Click an editable text field before dictating.'};
   }
+  const insert = text + ' ';
+  if (field.isContentEditable) {
+    return document.execCommand('insertText', false, insert)
+      ? {ok:true} : {ok:false, reason:'The editor did not accept dictated text.'};
+  }
+  const start = field.selectionStart ?? field.value.length;
+  const end = field.selectionEnd ?? start;
+  const value = field.value.slice(0, start) + insert + field.value.slice(end);
+  // Use the native setter so controlled inputs observe the subsequent input event.
+  const proto = field.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto,'value').set.call(field,value);
+  field.setSelectionRange(start + insert.length,start + insert.length);
+  field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:insert}));
+  field.dispatchEvent(new Event('change',{bubbles:true}));
+  return {ok:true};
 }
 
 // ---------------------------------------------------------------------------

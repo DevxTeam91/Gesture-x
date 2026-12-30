@@ -177,6 +177,7 @@ export const DEFAULT_SESSION = Object.freeze({
   lastGestureTs:  0,
   lastVoiceTs:    0,
   lastVoiceCmd:   null,
+  lastActionError: null,
   offscreenReady: false,
   swHeartbeat:    0,
 });

@@ -227,7 +227,8 @@ function renderActivity(session) {
     activityContent.innerHTML = '';
     const chip = document.createElement('span');
     chip.className = `activity-chip ${type}`;
-    chip.textContent = label;
+    chip.textContent = session.lastActionError || label;
+    chip.title = session.lastActionError || label;
     activityContent.appendChild(chip);
 
     activityTime.textContent = lastTs
